@@ -3,6 +3,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
 import { UserRole } from '../../types';
 import { AgroChainObservatory } from './AgroChainObservatory';
+import { FarmerRegistryTab } from './FarmerRegistryTab';
+import { SubsidyVouchersTab } from './SubsidyVouchersTab';
 
 export const AdminPortal: React.FC = () => {
   const { role } = useAuth();
@@ -16,9 +18,16 @@ export const AdminPortal: React.FC = () => {
     listings,
     orders,
     loans,
+    registryFarmers,
+    farmerVouchers,
+    resetDemoData,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'users' | 'broadcasts' | 'audit'>('overview');
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'registry' | 'subsidies' | 'users' | 'broadcasts' | 'audit'
+  >('overview');
+  const [focusedFarmerId, setFocusedFarmerId] = useState<string | null>(null);
+  const [demoResetDone, setDemoResetDone] = useState(false);
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('all');
   const [newBroadcast, setNewBroadcast] = useState({
     title: '',
@@ -75,47 +84,95 @@ export const AdminPortal: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex bg-[#1b4332] p-1 rounded-xl text-xs font-bold text-[#86af99] overflow-x-auto no-scrollbar">
+        <div className="flex flex-col items-start md:items-end gap-2 w-full md:w-auto">
           <button
-            onClick={() => setActiveTab('overview')}
-            className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap ${
-              activeTab === 'overview' ? 'bg-[#012d1d] text-white shadow-xs' : 'hover:text-white'
-            }`}
+            type="button"
+            onClick={() => {
+              resetDemoData();
+              setDemoResetDone(true);
+              setTimeout(() => setDemoResetDone(false), 2000);
+            }}
+            className="px-3 py-1 rounded-lg bg-[#1b4332] hover:bg-[#265a44] text-[#c1ecd4] text-[11px] font-semibold border border-[#3f6653] transition-colors cursor-pointer self-end"
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-ping" />
-            <span>Agro-Chain Observatory</span>
+            {demoResetDone ? 'Demo Baseline Restored ✓' : 'Reset Demo Data'}
           </button>
-          <button
-            onClick={() => setActiveTab('users')}
-            className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap ${
-              activeTab === 'users' ? 'bg-[#012d1d] text-white shadow-xs' : 'hover:text-white'
-            }`}
-          >
-            Participants Directory ({usersList.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('broadcasts')}
-            className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap ${
-              activeTab === 'broadcasts' ? 'bg-[#012d1d] text-white shadow-xs' : 'hover:text-white'
-            }`}
-          >
-            Regulatory Directives
-          </button>
-          <button
-            onClick={() => setActiveTab('audit')}
-            className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap ${
-              activeTab === 'audit' ? 'bg-[#012d1d] text-white shadow-xs' : 'hover:text-white'
-            }`}
-          >
-            NDPR & Audit Logs
-          </button>
+
+          <div className="flex bg-[#1b4332] p-1 rounded-xl text-xs font-bold text-[#86af99] overflow-x-auto no-scrollbar max-w-full">
+            <button
+              onClick={() => setActiveTab('overview')}
+              className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                activeTab === 'overview' ? 'bg-[#012d1d] text-white shadow-xs' : 'hover:text-white'
+              }`}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-ping" />
+              <span>Agro-Chain Observatory</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('registry')}
+              className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap ${
+                activeTab === 'registry' ? 'bg-[#012d1d] text-white shadow-xs' : 'hover:text-white'
+              }`}
+            >
+              Farmer &amp; Farm Registry ({registryFarmers.length})
+            </button>
+            <button
+              onClick={() => setActiveTab('subsidies')}
+              className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap ${
+                activeTab === 'subsidies' ? 'bg-[#012d1d] text-white shadow-xs' : 'hover:text-white'
+              }`}
+            >
+              Subsidy &amp; Vouchers ({farmerVouchers.length})
+            </button>
+            <button
+              onClick={() => setActiveTab('users')}
+              className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap ${
+                activeTab === 'users' ? 'bg-[#012d1d] text-white shadow-xs' : 'hover:text-white'
+              }`}
+            >
+              Participants Directory ({usersList.length})
+            </button>
+            <button
+              onClick={() => setActiveTab('broadcasts')}
+              className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap ${
+                activeTab === 'broadcasts' ? 'bg-[#012d1d] text-white shadow-xs' : 'hover:text-white'
+              }`}
+            >
+              Regulatory Directives
+            </button>
+            <button
+              onClick={() => setActiveTab('audit')}
+              className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap ${
+                activeTab === 'audit' ? 'bg-[#012d1d] text-white shadow-xs' : 'hover:text-white'
+              }`}
+            >
+              NDPR &amp; Audit Logs
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Tab 1: Agro-Chain Intelligence & Regulatory Decision Observatory */}
       {activeTab === 'overview' && <AgroChainObservatory />}
 
-      {/* Tab 2: User Role Management */}
+      {/* Tab 2: National Farmer & Farm Registry */}
+      {activeTab === 'registry' && (
+        <FarmerRegistryTab
+          focusedFarmerId={focusedFarmerId}
+          onClearFocusedFarmer={() => setFocusedFarmerId(null)}
+        />
+      )}
+
+      {/* Tab 3: Registry-Gated Subsidy & Input Vouchers */}
+      {activeTab === 'subsidies' && (
+        <SubsidyVouchersTab
+          onInspectFarmer={(farmerId) => {
+            setFocusedFarmerId(farmerId);
+            setActiveTab('registry');
+          }}
+        />
+      )}
+
+      {/* Tab 4: User Role Management */}
       {activeTab === 'users' && (
         <div className="bg-white rounded-xl border border-[#c1c8c2] p-4 space-y-4">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-3 border-b border-[#e2e2e2]">

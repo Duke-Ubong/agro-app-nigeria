@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { Order } from '../../types';
+import { getCropColdProfile } from '../../data/coldChainData';
 import { SatelliteOrderTracker } from '../../components/orders/SatelliteOrderTracker';
 
 export const OrdersView: React.FC = () => {
@@ -72,6 +73,14 @@ export const OrdersView: React.FC = () => {
           {myOrders.map((ord) => {
             const step = getStatusStep(ord.status);
             const isSatelliteOpen = expandedSatelliteOrderId === ord.id;
+            const coldProf = getCropColdProfile(ord.cropTitle);
+            const isCold = Boolean(ord.isPerishable || coldProf);
+            const coldBand =
+              ord.targetTempMinC !== undefined && ord.targetTempMaxC !== undefined
+                ? `${ord.targetTempMinC}–${ord.targetTempMaxC}°C`
+                : coldProf
+                ? `${coldProf.optimalTempMinC}–${coldProf.optimalTempMaxC}°C`
+                : null;
             return (
               <div
                 key={ord.id}
@@ -79,10 +88,20 @@ export const OrdersView: React.FC = () => {
               >
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-2 border-b border-[#e2e2e2]">
                   <div className="flex items-center gap-3">
-                    <img src={ord.imageUrl} alt={ord.cropTitle} className="w-12 h-12 rounded-lg object-cover border border-[#c1c8c2]" />
+                    <img
+                      src={ord.imageUrl}
+                      alt={ord.cropTitle}
+                      referrerPolicy="no-referrer"
+                      className="w-12 h-12 rounded-lg object-cover border border-[#c1c8c2]"
+                    />
                     <div>
-                      <div className="font-bold text-sm text-[#1a1c1c] flex items-center gap-2">
+                      <div className="font-bold text-sm text-[#1a1c1c] flex flex-wrap items-center gap-2">
                         <span>{ord.cropTitle}</span>
+                        {isCold && coldBand && (
+                          <span className="px-2 py-0.5 rounded bg-[#e0f2fe] text-[#0c4a6e] font-bold text-[10px] tabular-nums">
+                            Chilled Cold Van ({coldBand})
+                          </span>
+                        )}
                         {ord.status === 'in_transit' && (
                           <span className="px-2 py-0.5 rounded-full bg-[#012d1d] text-[#c1ecd4] font-bold text-[9px] border border-[#10b981]/50 flex items-center gap-1">
                             <span className="w-1.5 h-1.5 rounded-full bg-[#10b981] animate-ping" />
@@ -91,7 +110,8 @@ export const OrdersView: React.FC = () => {
                         )}
                       </div>
                       <div className="text-xs text-[#717973]">
-                        Seller: {ord.sellerName} • Quantity: {ord.quantity} Tons • Transporter: {ord.transporterName || 'Fleet Dispatch'}
+                        Seller: {ord.sellerName} • Quantity: {ord.quantity} {ord.unit} • Transporter:{' '}
+                        {ord.transporterName || 'Fleet Dispatch'}
                       </div>
                     </div>
                   </div>

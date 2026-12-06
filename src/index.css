@@ -40,3 +40,118 @@
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* Hallmark & AGROW Robust GPU-Composited Animations */
+@keyframes hairlineReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes hairlineProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes kenBurnsSlow {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.065) translate3d(-1%, -0.8%, 0);
+  }
+}
+
+@keyframes clipRevealRight {
+  from {
+    opacity: 0;
+    clip-path: inset(0 8% 0 0);
+    transform: scale(1.03);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+    transform: scale(1);
+  }
+}
+
+@keyframes flowDash {
+  to {
+    stroke-dashoffset: -36;
+  }
+}
+
+.animate-hairline-reveal {
+  animation: hairlineReveal 650ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-hairline-progress {
+  transform-origin: left center;
+  animation: hairlineProgress 6000ms linear forwards;
+}
+
+.animate-hairline-progress.is-paused {
+  animation-play-state: paused;
+}
+
+.animate-ken-burns {
+  animation: kenBurnsSlow 9000ms cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+}
+
+.animate-clip-reveal {
+  animation: clipRevealRight 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-svg-flow {
+  stroke-dasharray: 6 6;
+  animation: flowDash 1800ms linear infinite;
+}
+
+/* Scroll-reveal transition state */
+.reveal-section {
+  opacity: 0;
+  transform: translate3d(0, 22px, 0);
+  transition:
+    opacity 700ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 700ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.reveal-section.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-hairline-reveal,
+  .animate-ken-burns,
+  .animate-clip-reveal,
+  .animate-svg-flow {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    clip-path: none !important;
+  }
+
+  .animate-hairline-progress {
+    animation: none !important;
+    transform: scaleX(1) !important;
+  }
+
+  .reveal-section,
+  .reveal-section.is-visible {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+}
+
+

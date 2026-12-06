@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { BulkInputCampaign } from '../../types';
+import { evaluateVoucherEligibility } from '../../data/subsidyVoucherData';
 
 export const FarmerInputsView: React.FC = () => {
   const { user } = useAuth();
@@ -11,6 +12,10 @@ export const FarmerInputsView: React.FC = () => {
     walletBalance,
     coopMembers,
     setActiveView,
+    registryFarmers,
+    activeDemoFarmerId,
+    farmerVouchers,
+    subsidyTranches,
   } = useApp();
 
   const [selectedCampaign, setSelectedCampaign] = useState<BulkInputCampaign | null>(null);
@@ -18,6 +23,21 @@ export const FarmerInputsView: React.FC = () => {
   const [paymentOption, setPaymentOption] = useState<'cash' | 'credit'>('credit');
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [filterCategory, setFilterCategory] = useState<string>('all');
+
+  const activeFarmer =
+    registryFarmers.find((f) => f.id === activeDemoFarmerId) ||
+    registryFarmers.find(
+      (f) => (user.nin && f.nin === user.nin) || f.fullName.toLowerCase() === user.name.toLowerCase()
+    ) ||
+    registryFarmers[0];
+  const myRegistryVouchers = activeFarmer
+    ? farmerVouchers.filter((v) => v.farmerId === activeFarmer.id)
+    : [];
+  const stateTranche =
+    subsidyTranches.find((t) => t.state.toLowerCase() === (activeFarmer?.state || '').toLowerCase()) ||
+    subsidyTranches[0];
+  const eligibility =
+    activeFarmer && stateTranche ? evaluateVoucherEligibility(activeFarmer, stateTranche) : null;
 
   const currentMember = coopMembers.find((m) => m.id === 'mem_001') || coopMembers[0];
 
@@ -64,16 +84,16 @@ export const FarmerInputsView: React.FC = () => {
       {/* View Header */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-5 rounded-2xl border border-[#c1c8c2]">
         <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#3f6653] uppercase tracking-wider mb-1">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#3f6653] mb-1">
             <span>Cooperative Input Services</span>
-            <span>·</span>
-            <span>Direct Bulk Factory Procurement</span>
+            <span aria-hidden="true">·</span>
+            <span>Direct Bulk Factory &amp; Federal Subsidy Procurement</span>
           </div>
           <h1 className="font-heading font-bold text-2xl text-[#012d1d]">
-            Co-op Group Inputs & Subsidies
+            Co-op Group Inputs &amp; Subsidies
           </h1>
           <p className="text-xs text-[#414844] mt-1">
-            Order authentic certified fertilizers, hybrid seeds, and crop protection at wholesale prices through cooperative group pooling.
+            Order certified fertilizers, hybrid seeds, and manage Federal NAGS-AP subsidy allocations for {activeFarmer?.fullName || user.name}.
           </p>
         </div>
 
@@ -87,6 +107,74 @@ export const FarmerInputsView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Live Federal Subsidy Vouchers & Quota Entitlement */}
+      {activeFarmer && (
+        <div className="bg-white border border-[#c1c8c2] rounded-2xl p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#e2e2e2]">
+            <div>
+              <h2 className="font-heading font-bold text-sm text-[#012d1d]">
+                Federal Subsidy Vouchers ({activeFarmer.state} Hub)
+              </h2>
+              <p className="text-xs text-[#717973]">
+                {eligibility?.policyReason || 'Synced live with your Farmer Registry verification standing.'}
+              </p>
+            </div>
+            {activeFarmer.verificationStatus !== 'Verified' && (
+              <button
+                type="button"
+                onClick={() => setActiveView('verify_identity')}
+                className="h-8 px-3 rounded-lg bg-[#012d1d] text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+              >
+                Complete Verification →
+              </button>
+            )}
+          </div>
+
+          {myRegistryVouchers.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {myRegistryVouchers.map((voucher) => (
+                <div
+                  key={voucher.id}
+                  className="p-3.5 rounded-xl bg-[#f9f9f9] border border-[#e2e2e2] flex items-center justify-between gap-3 text-xs"
+                >
+                  <div>
+                    <div className="font-heading font-bold text-[#012d1d]">
+                      {voucher.inputItem} ({voucher.allocatedUnits} {voucher.unit}s)
+                    </div>
+                    <div className="text-[11px] text-[#717973] tabular-nums">
+                      <span className="font-mono">{voucher.voucherCode}</span> · {voucher.agroDealerName}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold ${
+                        voucher.status === 'Redeemed'
+                          ? 'bg-[#c1ecd4] text-[#002114]'
+                          : voucher.status === 'Issued'
+                          ? 'bg-[#e7f5e8] text-[#012d1d]'
+                          : 'bg-[#fef2f2] text-[#991b1b]'
+                      }`}
+                    >
+                      {voucher.status}
+                    </span>
+                    <div className="font-mono font-bold text-[#012d1d] mt-1 tabular-nums">
+                      ₦{voucher.subsidizedCostNaira.toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-xs text-[#414844]">
+              No voucher issued yet for {activeFarmer.fullName}.{' '}
+              {eligibility?.eligible
+                ? `Eligible for up to ${eligibility.maxUnits} ${stateTranche?.unit || 'Unit'}s (${eligibility.tier}).`
+                : 'Verification must be completed before vouchers can be issued.'}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Success Notification Banner */}
       {successMessage && (

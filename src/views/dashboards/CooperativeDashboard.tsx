@@ -293,6 +293,19 @@ export const CooperativeDashboard: React.FC = () => {
               </button>
 
               <button
+                onClick={() => setActiveView('cold_chain')}
+                className="w-full text-left p-3 rounded-xl bg-[#f3f3f3] hover:bg-[#e8e8e8] transition-colors border border-[#c1c8c2] flex items-center gap-3"
+              >
+                <div className="w-9 h-9 rounded-lg bg-[#012d1d] text-white flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-[20px]">ac_unit</span>
+                </div>
+                <div>
+                  <div className="font-bold text-xs text-[#1a1c1c]">Cold-Chain Hub & Solar Pods</div>
+                  <div className="text-[10px] text-[#717973]">Perishable rooms, Cold eWR & vans</div>
+                </div>
+              </button>
+
+              <button
                 onClick={() => setActiveView('coop_inputs')}
                 className="w-full text-left p-3 rounded-xl bg-[#f3f3f3] hover:bg-[#e8e8e8] transition-colors border border-[#c1c8c2] flex items-center gap-3"
               >

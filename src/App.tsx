@@ -30,6 +30,20 @@ import { CreditView } from './views/credit/CreditView';
 import { AdvisoryView } from './views/advisory/AdvisoryView';
 import { ProfileView } from './views/profile/ProfileView';
 
+// Cooperative Sub-Views
+import { CooperativeRosterView } from './views/cooperative/CooperativeRosterView';
+import { WarehouseAggregationView } from './views/cooperative/WarehouseAggregationView';
+import { BulkInputsView } from './views/cooperative/BulkInputsView';
+import { OfftakerContractsView } from './views/cooperative/OfftakerContractsView';
+import { CooperativeCreditView } from './views/cooperative/CooperativeCreditView';
+
+// Farmer Sub-Views
+import { FarmRecordsView } from './views/farmer/FarmRecordsView';
+import { ProduceSalesView } from './views/farmer/ProduceSalesView';
+import { FarmerInputsView } from './views/farmer/FarmerInputsView';
+import { FarmerWalletView } from './views/farmer/FarmerWalletView';
+import { ColdChainView } from './views/coldchain/ColdChainView';
+
 export const App: React.FC = () => {
   const { user, isAuthLoading, loginRole } = useAuth();
   const { activeView, setActiveView } = useApp();
@@ -79,8 +93,8 @@ export const App: React.FC = () => {
     return (
       <SplashScreen
         onGetStarted={() => setActiveView('role_selection')}
-        onLogin={() => {
-          loginRole('farmer');
+        onLogin={(selectedRole) => {
+          loginRole(selectedRole || 'farmer');
           setActiveView('dashboard');
         }}
       />
@@ -121,7 +135,12 @@ export const App: React.FC = () => {
         return (
           <SplashScreen
             onGetStarted={() => setActiveView('role_selection')}
-            onLogin={() => setActiveView('dashboard')}
+            onLogin={(selectedRole) => {
+              if (selectedRole) {
+                loginRole(selectedRole);
+              }
+              setActiveView('dashboard');
+            }}
           />
         );
       case 'role_selection':
@@ -150,6 +169,30 @@ export const App: React.FC = () => {
         return <AdvisoryView />;
       case 'profile':
         return <ProfileView />;
+      // Cooperative sub-views
+      case 'coop_roster':
+        return <CooperativeRosterView />;
+      case 'coop_aggregation':
+        return <WarehouseAggregationView />;
+      case 'coop_inputs':
+        return <BulkInputsView />;
+      case 'coop_contracts':
+        return <OfftakerContractsView />;
+      case 'coop_credit':
+        return <CooperativeCreditView />;
+      // Farmer sub-views
+      case 'farm_records':
+        return <FarmRecordsView />;
+      case 'produce_sales':
+        return <ProduceSalesView />;
+      case 'farmer_inputs':
+        return <FarmerInputsView />;
+      case 'farmer_wallet':
+        return <FarmerWalletView />;
+      case 'cold_chain':
+        return <ColdChainView />;
+      case 'admin':
+        return <AdminPortal />;
       default:
         return renderDashboard();
     }
@@ -160,9 +203,9 @@ export const App: React.FC = () => {
       {/* Top Navigation Header */}
       <Header />
 
-      {/* Main Body with Responsive Sidebar */}
+      {/* Main Body with Auto-Sliding Responsive Sidebar */}
       <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex gap-6">
-        <aside className="hidden md:block w-60 shrink-0">
+        <aside className="hidden md:block w-[76px] shrink-0 relative z-30">
           <SidebarNav />
         </aside>
 

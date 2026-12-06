@@ -3,7 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { CooperativeMember } from '../../types';
 
 export const CooperativeRosterView: React.FC = () => {
-  const { coopMembers, addCoopMember, updateCoopMember, setActiveView } = useApp();
+  const { coopMembers, addCoopMember, updateCoopMember, setActiveView, registryFarmers } = useApp();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCluster, setSelectedCluster] = useState('All');
   const [selectedKyc, setSelectedKyc] = useState('All');
@@ -240,15 +240,35 @@ export const CooperativeRosterView: React.FC = () => {
                     )}
                   </td>
                   <td className="py-3.5 px-4">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        member.kycStatus === 'verified'
-                          ? 'bg-[#c1ecd4] text-[#002114]'
-                          : 'bg-[#ffdeac] text-[#281900]'
-                      }`}
-                    >
-                      {member.kycStatus === 'verified' ? 'Verified' : 'Pending'}
-                    </span>
+                    {(() => {
+                      const linkedFarmer = member.registryFarmerId
+                        ? registryFarmers.find((rf) => rf.id === member.registryFarmerId)
+                        : undefined;
+                      const liveStatus = linkedFarmer
+                        ? linkedFarmer.verificationStatus
+                        : member.registryStatus || (member.kycStatus === 'verified' ? 'Verified' : 'Provisional');
+                      const farmsCount = linkedFarmer ? linkedFarmer.farms.length : member.farmsCount;
+                      return (
+                        <div className="space-y-0.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-block ${
+                              liveStatus === 'Verified'
+                                ? 'bg-[#c1ecd4] text-[#002114]'
+                                : liveStatus === 'Provisional'
+                                ? 'bg-[#ffdeac] text-[#281900]'
+                                : 'bg-[#ffdad6] text-[#93000a]'
+                            }`}
+                          >
+                            {liveStatus}
+                          </span>
+                          {farmsCount && (
+                            <div className="text-[10px] text-[#717973] tabular-nums">
+                              {farmsCount} {farmsCount === 1 ? 'farm' : 'farms'} in Registry
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </td>
                   <td className="py-3.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-center justify-end gap-1.5">

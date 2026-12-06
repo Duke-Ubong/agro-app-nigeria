@@ -56,9 +56,9 @@ export const BottomNav: React.FC = () => {
           { id: 'wallet', label: 'Wallet', icon: 'account_balance_wallet' },
           { id: 'profile', label: 'Profile', icon: 'local_shipping' },
         ];
+      case 'institutional_admin':
       case 'super_admin':
       case 'gov_admin':
-      case 'institutional_admin':
         return [
           { id: 'admin', label: 'Portal', icon: 'admin_panel_settings', activeColor: 'bg-[#ba1a1a]' },
           { id: 'dashboard', label: 'Analytics', icon: 'analytics' },

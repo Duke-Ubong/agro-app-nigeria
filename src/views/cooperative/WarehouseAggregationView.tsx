@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { WarehouseIntake } from '../../types';
+import { FarmerDeliveryPass, WarehouseIntake } from '../../types';
 import { calculateGrainQualityGrade } from '../../data/cooperativeData';
 
 export const WarehouseAggregationView: React.FC = () => {
-  const { warehouseIntakes, coopMembers, logWarehouseIntake } = useApp();
+  const { warehouseIntakes, coopMembers, logWarehouseIntake, farmerDeliveryPasses, setActiveView } = useApp();
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCrop, setFilterCrop] = useState('All');
   const [filterGrade, setFilterGrade] = useState('All');
   const [showLogModal, setShowLogModal] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState<WarehouseIntake | null>(null);
+  const [linkedGatePass, setLinkedGatePass] = useState<FarmerDeliveryPass | null>(null);
+  const [deductFreightFromPayout, setDeductFreightFromPayout] = useState(true);
 
   // Form State for Weighbridge Logging
   const [selectedFarmerId, setSelectedFarmerId] = useState(coopMembers[0]?.id || '');
@@ -23,6 +25,8 @@ export const WarehouseAggregationView: React.FC = () => {
   const [intakeOfficer, setIntakeOfficer] = useState('Engr. Dapo Alabi (Certified Grader)');
   const [harvestDeductionNaira, setHarvestDeductionNaira] = useState<number>(50000);
 
+  const arrivedGatePasses = farmerDeliveryPasses.filter((p) => p.status === 'arrived_at_gate');
+
   // Selected farmer object
   const activeFarmer = coopMembers.find((m) => m.id === selectedFarmerId) || coopMembers[0];
 
@@ -32,8 +36,17 @@ export const WarehouseAggregationView: React.FC = () => {
   const quality = calculateGrainQualityGrade(moistureContent, foreignMatter);
   const pricePerKg = Math.round(quality.basePriceNairaPerMT / 1000);
   const totalValuation = Math.round(netWeightKg * pricePerKg);
-  const safeDeduction = Math.min(harvestDeductionNaira, activeFarmer?.loanBalanceNaira || 0);
-  const netPayable = Math.max(0, totalValuation - safeDeduction);
+  const effectiveFarmerLoanBalance = linkedGatePass
+    ? coopMembers.find(
+        (m) => m.registryFarmerId === linkedGatePass.farmerId || m.name === linkedGatePass.farmerName
+      )?.loanBalanceNaira || 0
+    : activeFarmer?.loanBalanceNaira || 0;
+  const safeDeduction = Math.min(harvestDeductionNaira, effectiveFarmerLoanBalance);
+  const freightDeduction =
+    linkedGatePass && deductFreightFromPayout && linkedGatePass.assignmentMode !== 'self_haul'
+      ? linkedGatePass.estimatedFreightFeeNaira || 0
+      : 0;
+  const netPayable = Math.max(0, totalValuation - safeDeduction - freightDeduction);
 
   // Silo Storage Occupancy Calculations
   const totalAggregatedMT = warehouseIntakes.reduce((acc, i) => acc + i.netWeightMT, 0);
@@ -52,14 +65,46 @@ export const WarehouseAggregationView: React.FC = () => {
     return matchesSearch && matchesCrop && matchesGrade;
   });
 
+  const handleOpenModalForPass = (pass: FarmerDeliveryPass) => {
+    setLinkedGatePass(pass);
+    const matchingMember = coopMembers.find(
+      (m) => m.registryFarmerId === pass.farmerId || m.name === pass.farmerName
+    );
+    if (matchingMember) {
+      setSelectedFarmerId(matchingMember.id);
+      setHarvestDeductionNaira(Math.min(50000, matchingMember.loanBalanceNaira));
+    } else {
+      setHarvestDeductionNaira(0);
+    }
+    setCrop(pass.crop);
+    setBagCount(pass.estimatedBags);
+    setBagSizeKg(50);
+    setWarehouseLocation(pass.warehouseLocation);
+    setStorageBin(
+      pass.crop.toLowerCase().includes('soy')
+        ? 'Silo Beta-02'
+        : pass.crop.toLowerCase().includes('rice')
+        ? 'Bay 4 (Pallet Flatbed)'
+        : 'Silo Alpha-01'
+    );
+    setDeductFreightFromPayout(pass.assignmentMode !== 'self_haul' && Boolean(pass.estimatedFreightFeeNaira));
+    setShowLogModal(true);
+  };
+
   const handleLogIntake = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeFarmer) return;
+    if (!activeFarmer && !linkedGatePass) return;
+
+    const matchedMember = linkedGatePass
+      ? coopMembers.find(
+          (m) => m.registryFarmerId === linkedGatePass.farmerId || m.name === linkedGatePass.farmerName
+        )
+      : activeFarmer;
 
     const newIntake = logWarehouseIntake({
-      farmerId: activeFarmer.id,
-      farmerName: activeFarmer.name,
-      clusterName: activeFarmer.cluster,
+      farmerId: matchedMember?.id || linkedGatePass?.farmerId || activeFarmer.id,
+      farmerName: linkedGatePass?.farmerName || activeFarmer.name,
+      clusterName: matchedMember?.cluster || linkedGatePass?.cooperativeName || activeFarmer.cluster,
       crop,
       bagCount,
       bagSizeKg,
@@ -76,10 +121,19 @@ export const WarehouseAggregationView: React.FC = () => {
       pricePerKgCalculated: pricePerKg,
       totalValuationNaira: totalValuation,
       harvestDeductionNaira: safeDeduction,
+      freightFeeDeductedNaira: freightDeduction,
       netPayableToFarmerNaira: netPayable,
+      deliveryPassId: linkedGatePass?.id,
+      passCode: linkedGatePass?.passCode,
+      originFarmName: linkedGatePass?.originFarmName,
+      originCoordinates: linkedGatePass?.originCoordinates,
+      transporterId: linkedGatePass?.transporterId,
+      transporterName: linkedGatePass?.transporterName,
+      vehiclePlateNumber: linkedGatePass?.vehiclePlateNumber,
       status: 'verified_in_silo',
     });
 
+    setLinkedGatePass(null);
     setShowLogModal(false);
     setSelectedReceipt(newIntake);
   };
@@ -103,16 +157,95 @@ export const WarehouseAggregationView: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => setShowLogModal(true)}
-            className="h-10 px-4 bg-[#012d1d] text-white font-heading font-bold text-xs rounded-full flex items-center gap-2 hover:bg-[#1b4332] active:scale-95 transition-all shadow-sm"
+            type="button"
+            onClick={() => setActiveView('cold_chain')}
+            className="h-10 px-4 bg-[#f9f9f9] border border-[#c1c8c2] text-[#012d1d] font-heading font-bold text-xs rounded-full flex items-center gap-2 hover:bg-[#e8e8e8] transition-colors whitespace-nowrap shrink-0"
+          >
+            <span className="material-symbols-outlined text-[18px]">ac_unit</span>
+            <span>Cold-Chain Hub &amp; Pods</span>
+          </button>
+
+          <button
+            onClick={() => {
+              setLinkedGatePass(null);
+              setBagSizeKg(100);
+              setShowLogModal(true);
+            }}
+            className="h-10 px-4 bg-[#012d1d] text-white font-heading font-bold text-xs rounded-full flex items-center gap-2 hover:bg-[#1b4332] active:scale-95 transition-all shadow-sm whitespace-nowrap shrink-0"
           >
             <span className="material-symbols-outlined text-[18px]">scale</span>
             <span>Log Produce Intake</span>
           </button>
         </div>
       </div>
+
+      {/* Arrived Transporter Gate Passes Queue */}
+      {arrivedGatePasses.length > 0 && (
+        <div className="bg-[#f0f7f3] border border-[#a5d0b9] rounded-2xl p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-[20px] text-[#012d1d]">local_shipping</span>
+              <div>
+                <h2 className="font-heading font-bold text-sm text-[#012d1d]">
+                  Arrived Gate Passes Ready for Weighbridge ({arrivedGatePasses.length})
+                </h2>
+                <p className="text-[11px] text-[#414844]">
+                  Pre-cleared haulage trucks waiting at the silo scale — weigh, grade, and settle farmer + transporter in one step.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            {arrivedGatePasses.map((pass) => (
+              <div
+                key={pass.id}
+                className="bg-white border border-[#c1c8c2] rounded-xl p-3.5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3"
+              >
+                <div className="space-y-0.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-heading font-bold text-xs text-[#012d1d] tabular-nums">
+                      {pass.passCode}
+                    </span>
+                    <span className="text-xs font-bold text-[#1a1c1c] truncate">
+                      {pass.farmerName}
+                    </span>
+                    <span className="text-[11px] font-semibold text-[#3f6653] tabular-nums">
+                      {pass.crop} · {pass.estimatedWeightMT} MT ({pass.estimatedBags}{' '}
+                      {pass.unitLabel ? `${pass.unitLabel}s` : 'Bags'})
+                    </span>
+                    {pass.requiresColdChain && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#e0f2fe] text-[#0c4a6e] tabular-nums">
+                        Cold Van {pass.targetTempRange}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-[#414844] truncate">
+                    Haulier: {pass.transporterName} ({pass.vehiclePlateNumber})
+                    {pass.originFarmName ? ` · Origin: ${pass.originFarmName}` : ''}
+                  </div>
+                  {pass.originCoordinates && (
+                    <div className="text-[10px] font-mono text-[#717973]">
+                      Origin GPS: {pass.originCoordinates} · Silo: {pass.warehouseLocation}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleOpenModalForPass(pass)}
+                  className="h-9 px-3.5 rounded-lg bg-[#012d1d] text-white text-xs font-bold hover:bg-[#1b4332] whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                >
+                  <span className="material-symbols-outlined text-[16px]">scale</span>
+                  <span>Weigh & Issue eWR</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Silo Occupancy & Storage Status Meters */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -283,8 +416,17 @@ export const WarehouseAggregationView: React.FC = () => {
                     <div className="text-[10px] text-[#717973]">{intake.clusterName}</div>
                   </td>
                   <td className="py-3.5 px-4">
-                    <div className="font-bold text-[#012d1d]">{intake.crop}</div>
-                    <div className="text-[10px] text-[#717973]">{intake.bagCount} bags ({intake.bagSizeKg}kg)</div>
+                    <div className="font-bold text-[#012d1d]">
+                      {intake.crop}
+                      {intake.isColdStorage && intake.storageTempC !== undefined && (
+                        <span className="ml-1.5 text-[10px] font-bold text-[#0c4a6e] tabular-nums">
+                          ({intake.storageTempC}°C Cold)
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10px] text-[#717973]">
+                      {intake.bagCount} {intake.isColdStorage ? 'crates' : 'bags'} ({intake.bagSizeKg}kg)
+                    </div>
                   </td>
                   <td className="py-3.5 px-4 font-heading font-bold text-sm text-[#012d1d]">
                     {intake.netWeightMT} MT
@@ -362,29 +504,56 @@ export const WarehouseAggregationView: React.FC = () => {
             </div>
 
             <form onSubmit={handleLogIntake} className="space-y-4 text-xs">
+              {linkedGatePass && (
+                <div className="p-3 bg-[#f0f7f3] border border-[#a5d0b9] rounded-xl space-y-1">
+                  <div className="flex justify-between items-center font-bold text-[#012d1d]">
+                    <span>Connected Gate Pass: {linkedGatePass.passCode}</span>
+                    <span className="font-mono">{linkedGatePass.vehiclePlateNumber}</span>
+                  </div>
+                  <div className="text-[11px] text-[#414844]">
+                    Origin: {linkedGatePass.originFarmName || 'Registered Farm'}
+                    {linkedGatePass.originCoordinates ? ` (${linkedGatePass.originCoordinates})` : ''} · Haulier:{' '}
+                    {linkedGatePass.transporterName}
+                  </div>
+                </div>
+              )}
+
               {/* Farmer Selection */}
-              <div>
-                <label className="block text-[11px] font-bold text-[#414844] mb-1">
-                  Member Farmer *
-                </label>
-                <select
-                  value={selectedFarmerId}
-                  onChange={(e) => {
-                    setSelectedFarmerId(e.target.value);
-                    const f = coopMembers.find((m) => m.id === e.target.value);
-                    if (f) {
-                      setHarvestDeductionNaira(Math.min(50000, f.loanBalanceNaira));
-                    }
-                  }}
-                  className="w-full px-3 py-2 bg-[#f3f3f3] border border-[#c1c8c2] rounded-lg text-xs font-medium text-[#1a1c1c] focus:outline-none"
-                >
-                  {coopMembers.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} ({m.cluster}) — Loan Debt: ₦{m.loanBalanceNaira.toLocaleString()}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {linkedGatePass ? (
+                <div className="p-3 bg-[#f9f9f9] border border-[#e2e2e2] rounded-xl flex justify-between items-center">
+                  <div>
+                    <div className="text-[10px] font-bold text-[#717973] uppercase">Verified Depositor</div>
+                    <div className="font-bold text-xs text-[#012d1d]">{linkedGatePass.farmerName}</div>
+                    <div className="text-[11px] text-[#414844]">{linkedGatePass.cooperativeName}</div>
+                  </div>
+                  <div className="text-right text-[11px] text-[#717973] tabular-nums">
+                    Loan Balance: ₦{effectiveFarmerLoanBalance.toLocaleString()}
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[11px] font-bold text-[#414844] mb-1">
+                    Member Farmer *
+                  </label>
+                  <select
+                    value={selectedFarmerId}
+                    onChange={(e) => {
+                      setSelectedFarmerId(e.target.value);
+                      const f = coopMembers.find((m) => m.id === e.target.value);
+                      if (f) {
+                        setHarvestDeductionNaira(Math.min(50000, f.loanBalanceNaira));
+                      }
+                    }}
+                    className="w-full px-3 py-2 bg-[#f3f3f3] border border-[#c1c8c2] rounded-lg text-xs font-medium text-[#1a1c1c] focus:outline-none"
+                  >
+                    {coopMembers.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.cluster}) — Loan Debt: ₦{m.loanBalanceNaira.toLocaleString()}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Crop & Storage Details */}
               <div className="grid grid-cols-2 gap-3">
@@ -513,28 +682,58 @@ export const WarehouseAggregationView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Harvest Loan Deduction Settlement */}
-              <div className="p-3 bg-[#fdf5f5] rounded-xl border border-[#ffd8d8] space-y-2">
+              {/* Harvest Loan & Freight Deduction Settlement */}
+              <div className="p-3 bg-[#fdf5f5] rounded-xl border border-[#ffd8d8] space-y-2.5">
                 <div className="flex justify-between items-center">
                   <div>
                     <span className="font-bold text-[#ba1a1a] text-xs">Harvest Debt Recovery Deduction</span>
-                    <p className="text-[10px] text-[#717973]">Farmer loan balance: ₦{(activeFarmer?.loanBalanceNaira || 0).toLocaleString()}</p>
+                    <p className="text-[10px] text-[#717973] tabular-nums">
+                      Farmer loan balance: ₦{effectiveFarmerLoanBalance.toLocaleString()}
+                    </p>
                   </div>
                   <div className="w-32">
                     <input
                       type="number"
-                      step="10000"
-                      max={activeFarmer?.loanBalanceNaira || 0}
+                      step="5000"
+                      max={effectiveFarmerLoanBalance}
                       value={safeDeduction}
-                      onChange={(e) => setHarvestDeductionNaira(Math.min(activeFarmer?.loanBalanceNaira || 0, parseInt(e.target.value) || 0))}
-                      className="w-full px-2.5 py-1 bg-white border border-[#ffd8d8] rounded-lg font-bold text-xs text-[#ba1a1a] text-right"
+                      onChange={(e) =>
+                        setHarvestDeductionNaira(
+                          Math.min(effectiveFarmerLoanBalance, parseInt(e.target.value, 10) || 0)
+                        )
+                      }
+                      className="w-full px-2.5 py-1 bg-white border border-[#ffd8d8] rounded-lg font-bold text-xs text-[#ba1a1a] text-right tabular-nums"
                     />
                   </div>
                 </div>
 
+                {linkedGatePass && (linkedGatePass.estimatedFreightFeeNaira || 0) > 0 && (
+                  <label className="flex items-center justify-between pt-2 border-t border-[#ffd8d8] cursor-pointer">
+                    <div>
+                      <span className="font-bold text-xs text-[#012d1d] block">
+                        Split-Settle Transporter Freight ({linkedGatePass.transporterName})
+                      </span>
+                      <span className="text-[10px] text-[#717973]">
+                        Auto-credits haulier wallet upon eWR confirmation
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-bold text-xs text-[#ba1a1a] tabular-nums">
+                        -₦{(linkedGatePass.estimatedFreightFeeNaira || 0).toLocaleString()}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={deductFreightFromPayout}
+                        onChange={(e) => setDeductFreightFromPayout(e.target.checked)}
+                        className="w-4 h-4 accent-[#012d1d]"
+                      />
+                    </div>
+                  </label>
+                )}
+
                 <div className="flex justify-between items-center pt-2 border-t border-[#ffd8d8]">
                   <span className="font-bold text-xs text-[#012d1d]">Net Direct Payable to Farmer:</span>
-                  <span className="font-heading font-bold text-sm text-[#3f6653]">
+                  <span className="font-heading font-bold text-sm text-[#3f6653] tabular-nums">
                     ₦{netPayable.toLocaleString()}
                   </span>
                 </div>
@@ -652,23 +851,38 @@ export const WarehouseAggregationView: React.FC = () => {
               </div>
 
               <div className="p-2.5 bg-white border border-[#e2e2e2] rounded-lg space-y-1 text-xs">
+                {selectedReceipt.passCode && (
+                  <div className="flex justify-between text-[#414844]">
+                    <span>Connected Gate Pass / Haulier:</span>
+                    <span className="font-bold">
+                      {selectedReceipt.passCode} · {selectedReceipt.transporterName || 'Direct'}{' '}
+                      {selectedReceipt.vehiclePlateNumber ? `(${selectedReceipt.vehiclePlateNumber})` : ''}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span>Base Price Per Kg:</span>
-                  <span>₦{selectedReceipt.pricePerKgCalculated}</span>
+                  <span className="tabular-nums">₦{selectedReceipt.pricePerKgCalculated}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Total Gross Valuation:</span>
-                  <span className="font-bold">₦{selectedReceipt.totalValuationNaira.toLocaleString()}</span>
+                  <span className="font-bold tabular-nums">₦{selectedReceipt.totalValuationNaira.toLocaleString()}</span>
                 </div>
                 {selectedReceipt.harvestDeductionNaira > 0 && (
                   <div className="flex justify-between text-[#ba1a1a]">
                     <span>Seasonal Loan Harvest Deduction:</span>
-                    <span className="font-bold">-₦{selectedReceipt.harvestDeductionNaira.toLocaleString()}</span>
+                    <span className="font-bold tabular-nums">-₦{selectedReceipt.harvestDeductionNaira.toLocaleString()}</span>
+                  </div>
+                )}
+                {(selectedReceipt.freightFeeDeductedNaira || 0) > 0 && (
+                  <div className="flex justify-between text-[#ba1a1a]">
+                    <span>Transporter Freight Settlement:</span>
+                    <span className="font-bold tabular-nums">-₦{(selectedReceipt.freightFeeDeductedNaira || 0).toLocaleString()}</span>
                   </div>
                 )}
                 <div className="flex justify-between text-sm font-bold text-[#3f6653] pt-1 border-t border-dashed border-[#e2e2e2]">
                   <span>Net Payable to Farmer:</span>
-                  <span>₦{selectedReceipt.netPayableToFarmerNaira.toLocaleString()}</span>
+                  <span className="tabular-nums">₦{selectedReceipt.netPayableToFarmerNaira.toLocaleString()}</span>
                 </div>
               </div>
 

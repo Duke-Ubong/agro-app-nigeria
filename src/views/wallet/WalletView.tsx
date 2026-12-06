@@ -122,7 +122,9 @@ export const WalletView: React.FC = () => {
                 <tr key={tx.id} className="hover:bg-[#f9f9f9]">
                   <td className="p-3 font-mono font-bold text-[#012d1d]">{tx.reference}</td>
                   <td className="p-3 font-semibold text-[#1a1c1c]">{tx.description}</td>
-                  <td className="p-3 text-[#717973]">{new Date(tx.createdAt).toLocaleDateString()}</td>
+                  <td className="p-3 text-[#717973]">
+                    {new Date((tx as any).createdAt || tx.timestamp).toLocaleDateString()}
+                  </td>
                   <td className="p-3">
                     <span className="px-2 py-0.5 rounded bg-[#c1ecd4] text-[#002114] text-[10px] font-bold uppercase">
                       {tx.status}

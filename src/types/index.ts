@@ -79,6 +79,9 @@ export interface Order {
   trackingCode: string;
   originState: string;
   destinationState: string;
+  isPerishable?: boolean;
+  targetTempMinC?: number;
+  targetTempMaxC?: number;
   createdAt: string;
   estimatedDeliveryDate: string;
 }
@@ -181,6 +184,10 @@ export interface CooperativeMember {
   joinedDate: string;
   bankName?: string;
   accountNumber?: string;
+  registryFarmerId?: string;
+  registryStatus?: VerificationStatus;
+  lastVerifiedDate?: string | null;
+  farmsCount?: number;
 }
 
 export type GrainGrade = 'Grade A (Export/Industrial)' | 'Grade B (Standard Commercial)' | 'Grade C (Feed/Discounted)';
@@ -207,7 +214,20 @@ export interface WarehouseIntake {
   pricePerKgCalculated: number;
   totalValuationNaira: number;
   harvestDeductionNaira: number;
+  freightFeeDeductedNaira?: number;
   netPayableToFarmerNaira: number;
+  deliveryPassId?: string;
+  passCode?: string;
+  originFarmName?: string;
+  originCoordinates?: string;
+  transporterId?: string;
+  transporterName?: string;
+  vehiclePlateNumber?: string;
+  isColdStorage?: boolean;
+  storageTempC?: number;
+  coldStorageDays?: number;
+  coldStorageFeeNaira?: number;
+  shelfLifeExtendedDays?: number;
   timestamp: string;
   status: 'weighed' | 'verified_in_silo' | 'dispatched';
 }
@@ -296,22 +316,78 @@ export interface FarmPlot {
   expectedYieldMT: number;
   expectedYieldBags: number;
   notes: string;
+  farmId?: string;
+  plotCode?: string;
+  verificationStatus?: VerificationStatus;
+}
+
+export type DeliveryAssignmentMode = 'verified_fleet' | 'open_pool' | 'self_haul';
+
+export type DeliveryPassStatus =
+  | 'open_for_dispatch'
+  | 'assigned'
+  | 'en_route_to_farm'
+  | 'picked_up'
+  | 'scheduled'
+  | 'arrived_at_gate'
+  | 'weighed'
+  | 'settled';
+
+export interface VerifiedTransporter {
+  id: string;
+  companyName: string;
+  driverName: string;
+  phone: string;
+  vehicleType: string;
+  maxCapacityMT: number;
+  licensePlate: string;
+  homeState: string;
+  corridors: string[];
+  ratePerMTNaira: number;
+  baseDispatchFeeNaira: number;
+  rating: number;
+  completedTrips: number;
+  verified: boolean;
+  isRefrigerated?: boolean;
+  reeferMinTempC?: number;
+  reeferMaxTempC?: number;
 }
 
 export interface FarmerDeliveryPass {
   id: string;
-  passCode: string; // 6-digit or formatted code e.g. "DP-8302"
+  passCode: string; // e.g. "DP-83921"
   farmerId: string;
   farmerName: string;
   cooperativeName: string;
+  originFarmId?: string;
+  originFarmName?: string;
+  originFarmCode?: string;
+  originState?: string;
+  originLga?: string;
+  originCoordinates?: string;
   warehouseLocation: string;
   crop: string;
   estimatedBags: number;
   estimatedWeightMT: number;
+  unitLabel?: string;
   deliveryDate: string;
+  assignmentMode?: DeliveryAssignmentMode;
+  transporterId?: string;
   transporterName?: string;
+  transporterPhone?: string;
+  vehicleType?: string;
+  vehicleCapacityMT?: number;
   vehiclePlateNumber?: string;
-  status: 'scheduled' | 'arrived_at_gate' | 'weighed' | 'settled';
+  estimatedFreightFeeNaira?: number;
+  requiresColdChain?: boolean;
+  targetTempRange?: string;
+  cargoTempC?: number;
+  coldBookingId?: string;
+  handoverPin?: string;
+  handoverVerified?: boolean;
+  freightSettled?: boolean;
+  status: DeliveryPassStatus;
+  milestoneTimestamps?: Partial<Record<DeliveryPassStatus, string>>;
   receiptId?: string;
   createdAt: string;
 }
@@ -321,4 +397,306 @@ export interface NigerianBank {
   name: string;
 }
 
+// ==========================================
+// INSTITUTIONAL ADMIN (FEDERAL PROGRAMME & ADP) MODELS
+// ==========================================
+
+export type GeopoliticalZone =
+  | 'North Central'
+  | 'North East'
+  | 'North West'
+  | 'South East'
+  | 'South South'
+  | 'South West';
+
+export interface InputVoucherBatch {
+  id: string;
+  batchCode: string;
+  programmeName: string;
+  state: string;
+  zone: GeopoliticalZone;
+  lgaHub: string;
+  inputCategory: 'Fertilizer' | 'Certified Seeds' | 'Crop Protection' | 'Mechanization';
+  inputItem: string;
+  unit: string;
+  subsidizedPriceNaira: number;
+  retailPriceNaira: number;
+  subsidyRatePercent: number;
+  allocatedUnits: number;
+  redeemedUnits: number;
+  biometricVerifiedCount: number;
+  flaggedAnomalies: number;
+  agroDealerName: string;
+  status: 'Active' | 'Audit Hold' | 'Completed';
+  season: string;
+  lastAuditDate: string;
+  anomalyNote?: string;
+}
+
+export interface ExtensionMission {
+  id: string;
+  missionCode: string;
+  agentName: string;
+  agentPhone: string;
+  specialization: string;
+  state: string;
+  zone: GeopoliticalZone;
+  lga: string;
+  clusterTarget: string;
+  priority: 'Routine' | 'Pest Alert' | 'Yield Audit' | 'Flood Response';
+  status: 'Dispatched' | 'In Field' | 'Report Submitted';
+  farmersReached: number;
+  dispatchedDate: string;
+  fieldSummary: string;
+}
+
+export interface StateImplementationStat {
+  state: string;
+  zone: GeopoliticalZone;
+  adpAgency: string;
+  readinessTier: 'Tier A' | 'Tier B' | 'Intervention';
+  registeredSmallholders: number;
+  vouchersAllocated: number;
+  vouchersRedeemed: number;
+  extensionAgentsActive: number;
+  verifiedCooperatives: number;
+  subsidizedYieldUpliftPercent: number;
+  creditGuaranteedMillions: number;
+}
+
+export interface SubSectorMetric {
+  id: string;
+  subSector:
+    | 'Arable Crops & Grains'
+    | 'Horticulture & Cash Crops'
+    | 'Livestock & Dairy'
+    | 'Aquaculture & Fisheries'
+    | 'Agro-Processing & Storage'
+    | 'Mechanization & Irrigation';
+  sharePercent: number;
+  outputLabel: string;
+  subsidyAllocatedBillions: number;
+  yoyGrowthPercent: number;
+  activeProgrammes: string;
+  registeredEntities: number;
+  keyFocus: string;
+}
+
+export interface CropPerformanceStat {
+  crop: string;
+  subSector: string;
+  hectaresThousands: number;
+  baselineYieldMTPerHa: number;
+  subsidizedYieldMTPerHa: number;
+  totalOutputMT: number;
+  nationalTargetMT: number;
+  subsidyImpactROI: string;
+  topStates: string;
+}
+
+// ==========================================
+// FARMER & FARM REGISTRY FOUNDATION
+// ==========================================
+
+export type VerificationStatus = 'Verified' | 'Provisional' | 'Unverified';
+
+export interface Plot {
+  id: string;
+  plotCode: string;
+  farmId: string;
+  name: string;
+  crop: string;
+  variety: string;
+  areaHectares: number;
+  growthStage: CropGrowthStage;
+  plantingDate: string;
+  expectedHarvestDate?: string;
+  expectedYieldMT?: number;
+  soilType?: string;
+  geoPolygonNote?: string;
+}
+
+export interface Farm {
+  id: string;
+  farmCode: string;
+  farmerId: string;
+  name: string;
+  state: string;
+  lga: string;
+  community: string;
+  sizeHectares: number;
+  primaryCrops: string[];
+  tenureType: 'Customary Freehold' | 'State Certificate of Occupancy' | 'Cooperative Lease' | 'Family Inheritance';
+  irrigationType: 'Rain-fed' | 'Drip Irrigation' | 'Fadama Floodplain' | 'Solar Borehole';
+  soilProfile?: string;
+  coordinatesLabel?: string;
+  verificationStatus: VerificationStatus;
+  lastVerifiedDate: string | null;
+  plots?: Plot[];
+}
+
+export interface Farmer {
+  id: string;
+  farmerCode: string;
+  fullName: string;
+  phone: string;
+  nin: string;
+  photoUrl?: string;
+  gender: 'Female' | 'Male';
+  state: string;
+  lga: string;
+  community: string;
+  cooperativeName?: string;
+  primaryCrops: string[];
+  totalFarmSizeHectares: number;
+  verificationStatus: VerificationStatus;
+  lastVerifiedDate: string | null;
+  registeredDate: string;
+  verifierName?: string;
+  verificationNote?: string;
+  linkedCoopMemberId?: string;
+  farms: Farm[];
+}
+
+// ==========================================
+// REGISTRY-GATED SUBSIDY & VOUCHER LEDGER
+// ==========================================
+
+export interface SubsidyTranche {
+  id: string;
+  trancheCode: string;
+  programmeName: string;
+  state: string;
+  lgaHub: string;
+  inputCategory: 'Fertilizer' | 'Certified Seeds' | 'Crop Protection';
+  inputItem: string;
+  unit: string;
+  unitsPerHectareQuota: number;
+  subsidizedPriceNaira: number;
+  retailPriceNaira: number;
+  allocatedUnits: number;
+  redeemedUnits: number;
+  agroDealerName: string;
+  status: 'Active' | 'Paused' | 'Completed';
+  season: string;
+  lastUpdated: string;
+}
+
+export interface FarmerVoucherRecord {
+  id: string;
+  voucherCode: string;
+  trancheId: string;
+  trancheCode: string;
+  inputItem: string;
+  unit: string;
+  farmerId: string;
+  farmerCode: string;
+  farmerName: string;
+  nin: string;
+  state: string;
+  lga: string;
+  farmId: string;
+  farmName: string;
+  totalHectares: number;
+  verificationStatusSnapshot: VerificationStatus;
+  allocatedUnits: number;
+  subsidizedCostNaira: number;
+  agroDealerName: string;
+  status: 'Issued' | 'Redeemed' | 'Blocked';
+  policyNote: string;
+  issuedDate: string;
+  redeemedDate: string | null;
+}
+
+export interface VoucherEligibilityResult {
+  eligible: boolean;
+  tier: 'Full Quota' | 'Provisional Cap (50%)' | 'Blocked';
+  maxUnits: number;
+  policyReason: string;
+}
+
+// ==========================================
+// COLD-CHAIN & PERISHABLE LOGISTICS MODELS
+// ==========================================
+
+export type ColdSensorStatus = 'nominal' | 'warning' | 'breach';
+
+export interface PerishableCropProfile {
+  cropName: string;
+  category: 'Vegetable' | 'Fruit' | 'Aquaculture' | 'Root';
+  optimalTempMinC: number;
+  optimalTempMaxC: number;
+  optimalHumidityPercent: number;
+  ambientShelfLifeHours: number;
+  coldRoomShelfLifeDays: number;
+  unitLabel: string;
+  unitWeightKg: number;
+  spoilageNote: string;
+}
+
+export interface ColdChamber {
+  id: string;
+  name: string;
+  zoneType: 'Sub-Tropical Produce (10-13°C)' | 'Chiller (0-4°C)' | 'High-Humidity Veg (7-10°C)' | 'Blast Freezer (-18°C)';
+  targetMinTempC: number;
+  targetMaxTempC: number;
+  currentTempC: number;
+  humidityPercent: number;
+  capacityCrates: number;
+  occupiedCrates: number;
+}
+
+export interface ColdSolarTelemetry {
+  solarKwOutput: number;
+  batteryChargePercent: number;
+  autonomyHoursRemaining: number;
+  offGridStatus: 'Solar Charging' | 'Battery Reserve' | 'Hybrid Backup';
+}
+
+export interface ColdStorageFacility {
+  id: string;
+  facilityCode: string;
+  name: string;
+  scale: 'solar_pod' | 'large_warehouse';
+  operatorName: string;
+  state: string;
+  lga: string;
+  coordinatesLabel: string;
+  capacityMT: number;
+  totalCratesCapacity: number;
+  occupiedCrates: number;
+  dailyRatePerCrateNaira: number;
+  sensorStatus: ColdSensorStatus;
+  alertNote?: string;
+  solarTelemetry?: ColdSolarTelemetry;
+  chambers: ColdChamber[];
+  supportedCrops: string[];
+}
+
+export interface ColdStorageBooking {
+  id: string;
+  bookingCode: string;
+  farmerId: string;
+  farmerName: string;
+  originFarmName: string;
+  facilityId: string;
+  facilityName: string;
+  facilityScale: 'solar_pod' | 'large_warehouse';
+  chamberId: string;
+  chamberName: string;
+  crop: string;
+  crateCount: number;
+  weightMT: number;
+  unitLabel: string;
+  targetTempRange: string;
+  currentTempC: number;
+  dailyRateNaira: number;
+  plannedDays: number;
+  storedDate: string;
+  ambientHoursLeft: number;
+  chilledDaysRemaining: number;
+  status: 'stored' | 'dispatch_booked' | 'in_cold_transit' | 'consolidated' | 'released';
+  linkedPassCode?: string;
+  coldEwrNumber?: string;
+}
 

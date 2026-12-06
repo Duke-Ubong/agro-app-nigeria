@@ -26,10 +26,29 @@ const CROP_AVERAGE_YIELD_PER_HA: Record<string, number> = {
 
 export const FarmRecordsView: React.FC = () => {
   const { user } = useAuth();
-  const { farmPlots, addFarmPlot, updateFarmPlotStage, weatherData, marketPrices, setActiveView } = useApp();
+  const {
+    farmPlots,
+    addFarmPlot,
+    updateFarmPlotStage,
+    weatherData,
+    marketPrices,
+    setActiveView,
+    registryFarmers,
+    activeDemoFarmerId,
+  } = useApp();
+
+  const matchedRegistryFarmer =
+    registryFarmers.find((f) => f.id === activeDemoFarmerId) ||
+    registryFarmers.find(
+      (f) =>
+        (user.nin && f.nin === user.nin) ||
+        f.fullName.toLowerCase() === user.name.toLowerCase()
+    ) ||
+    registryFarmers[0];
 
   const [isAddPlotModalOpen, setIsAddPlotModalOpen] = useState(false);
   const [selectedCropFilter, setSelectedCropFilter] = useState<string>('all');
+  const [selectedFarmId, setSelectedFarmId] = useState<string>('all');
   const [showYieldCalculator, setShowYieldCalculator] = useState(false);
 
   // Calculator State
@@ -42,21 +61,52 @@ export const FarmRecordsView: React.FC = () => {
   const [newCrop, setNewCrop] = useState('White Maize');
   const [newVariety, setNewVariety] = useState('SAMMAZ 15 High-Yield');
   const [newHectares, setNewHectares] = useState('2.5');
-  const [newLocationLGA, setNewLocationLGA] = useState('Abeokuta North');
+  const [newLocationLGA, setNewLocationLGA] = useState(matchedRegistryFarmer?.lga || 'Zaria');
   const [newSoilType, setNewSoilType] = useState('Rich Loamy Sand');
   const [newPlantingDate, setNewPlantingDate] = useState('2026-06-01');
   const [newHarvestDate, setNewHarvestDate] = useState('2026-09-20');
   const [newNotes, setNewNotes] = useState('');
 
-  const userWeather = weatherData.find((w) => w.state === user.state) || weatherData[0];
+  const selectedRegistryFarm =
+    selectedFarmId === 'all'
+      ? null
+      : matchedRegistryFarmer?.farms.find((f) => f.id === selectedFarmId) || null;
+
+  const distinctFarmStatesCount = matchedRegistryFarmer
+    ? new Set(matchedRegistryFarmer.farms.map((f) => f.state)).size
+    : 1;
+
+  const activeZoneState = selectedRegistryFarm?.state || matchedRegistryFarmer?.state || user.state;
+  const userWeather =
+    weatherData.find((w) => w.state.toLowerCase().includes(activeZoneState.toLowerCase().replace(' state', ''))) ||
+    weatherData[0];
 
   const totalHectares = farmPlots.reduce((acc, p) => acc + p.hectares, 0);
   const totalExpectedMT = farmPlots.reduce((acc, p) => acc + p.expectedYieldMT, 0);
   const totalExpectedBags = farmPlots.reduce((acc, p) => acc + p.expectedYieldBags, 0);
 
-  const filteredPlots = selectedCropFilter === 'all'
-    ? farmPlots
-    : farmPlots.filter((p) => p.crop.toLowerCase().includes(selectedCropFilter.toLowerCase()));
+  const filteredPlots = farmPlots.filter((p) => {
+    const matchesCrop =
+      selectedCropFilter === 'all' ||
+      p.crop.toLowerCase().includes(selectedCropFilter.toLowerCase());
+    if (!matchesCrop) return false;
+    if (!selectedRegistryFarm) return true;
+    return (
+      p.locationLGA.toLowerCase() === selectedRegistryFarm.lga.toLowerCase() &&
+      p.state.toLowerCase().includes(selectedRegistryFarm.state.toLowerCase())
+    );
+  });
+
+  const handleOpenPlotModalForFarm = (farm?: typeof selectedRegistryFarm) => {
+    const targetFarm = farm || selectedRegistryFarm;
+    if (targetFarm) {
+      setNewLocationLGA(targetFarm.lga);
+      if (targetFarm.primaryCrops[0] && CROP_AVERAGE_YIELD_PER_HA[targetFarm.primaryCrops[0]]) {
+        setNewCrop(targetFarm.primaryCrops[0]);
+      }
+    }
+    setIsAddPlotModalOpen(true);
+  };
 
   const handleCreatePlot = (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,8 +121,8 @@ export const FarmRecordsView: React.FC = () => {
       crop: newCrop,
       variety: newVariety,
       hectares: ha,
-      locationLGA: newLocationLGA,
-      state: user.state || 'Ogun',
+      locationLGA: selectedRegistryFarm?.lga || newLocationLGA,
+      state: activeZoneState || 'Kaduna',
       soilType: newSoilType,
       plantingDate: newPlantingDate,
       expectedHarvestDate: newHarvestDate,
@@ -102,37 +152,104 @@ export const FarmRecordsView: React.FC = () => {
       {/* View Header */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-5 rounded-2xl border border-[#c1c8c2]">
         <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#3f6653] uppercase tracking-wider mb-1">
-            <span>Farm Records & Field Management</span>
-            <span>·</span>
-            <span>{user.state} Agricultural Zone</span>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#3f6653] mb-1">
+            <span>Farm Records &amp; Field Management</span>
+            <span aria-hidden="true">·</span>
+            <span>{activeZoneState} State ({matchedRegistryFarmer?.lga || user.lga || 'Central'})</span>
           </div>
           <h1 className="font-heading font-bold text-2xl text-[#012d1d]">
             Field Plots & Crop Cycle Records
           </h1>
           <p className="text-xs text-[#414844] mt-1">
-            Track seasonal planting cycles, growth milestones, field health, and harvest yield projections.
+            Track registered farm holdings, seasonal planting cycles, growth milestones, and harvest yield projections.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
+            type="button"
+            onClick={() => setActiveView('dashboard')}
+            className="h-10 px-3.5 rounded-xl border border-[#c1c8c2] bg-white text-[#012d1d] hover:bg-[#f3f3f3] text-xs font-bold font-heading flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <span className="material-symbols-outlined text-[16px]">arrow_back</span>
+            <span>Overview</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowYieldCalculator(!showYieldCalculator)}
-            className="h-10 px-4 rounded-xl border border-[#c1c8c2] bg-[#f9f9f9] text-[#012d1d] hover:bg-[#e8e8e8] text-xs font-bold font-heading flex items-center gap-1.5 transition-colors"
+            className="h-10 px-4 rounded-xl border border-[#c1c8c2] bg-[#f9f9f9] text-[#012d1d] hover:bg-[#e8e8e8] text-xs font-bold font-heading flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <span className="material-symbols-outlined text-[18px]">calculate</span>
             <span>{showYieldCalculator ? 'Hide Calculator' : 'Yield Estimator'}</span>
           </button>
 
           <button
-            onClick={() => setIsAddPlotModalOpen(true)}
-            className="h-10 px-4 rounded-xl bg-[#012d1d] text-white hover:bg-[#1b4332] text-xs font-bold font-heading flex items-center gap-1.5 transition-colors shadow-xs"
+            type="button"
+            onClick={() => handleOpenPlotModalForFarm()}
+            className="h-10 px-4 rounded-xl bg-[#012d1d] text-white hover:bg-[#1b4332] text-xs font-bold font-heading flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer whitespace-nowrap"
           >
             <span className="material-symbols-outlined text-[18px]">add_circle</span>
             <span>Log New Field Plot</span>
           </button>
         </div>
       </div>
+
+      {/* Compact Single-Row Farm Holding Filter Strip (avoids duplicating Dashboard Section B My Farms cards) */}
+      {matchedRegistryFarmer && (
+        <div className="bg-white border border-[#c1c8c2] rounded-xl px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-heading font-bold text-[#012d1d] flex items-center gap-1.5">
+              <span className="material-symbols-outlined text-[16px] text-[#1b4332]">agriculture</span>
+              <span>Farm Scope:</span>
+            </span>
+            <span className="text-[#414844] tabular-nums">
+              {matchedRegistryFarmer.farms.length}{' '}
+              {matchedRegistryFarmer.farms.length === 1 ? 'farm' : 'farms'} across{' '}
+              {distinctFarmStatesCount} {distinctFarmStatesCount === 1 ? 'state' : 'states'} (
+              {matchedRegistryFarmer.totalFarmSizeHectares.toFixed(1)} Ha)
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSelectedFarmId('all')}
+              className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                selectedFarmId === 'all'
+                  ? 'bg-[#012d1d] text-white'
+                  : 'bg-[#f9f9f9] border border-[#c1c8c2] text-[#414844] hover:border-[#012d1d]'
+              }`}
+            >
+              All Farms ({matchedRegistryFarmer.farms.length})
+            </button>
+            {matchedRegistryFarmer.farms.map((farm) => {
+              const isSelected = selectedFarmId === farm.id;
+              return (
+                <button
+                  key={farm.id}
+                  type="button"
+                  onClick={() => setSelectedFarmId(farm.id)}
+                  className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                    isSelected
+                      ? 'bg-[#012d1d] text-white'
+                      : 'bg-[#f9f9f9] border border-[#c1c8c2] text-[#414844] hover:border-[#012d1d]'
+                  }`}
+                >
+                  {farm.name} ({farm.state} · {farm.sizeHectares.toFixed(1)} Ha)
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setActiveView('dashboard')}
+              className="h-8 px-3 rounded-lg border border-[#c1c8c2] bg-white hover:bg-[#f0f7f3] text-[#012d1d] text-xs font-bold cursor-pointer whitespace-nowrap"
+            >
+              Manage Farms on Overview →
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Yield Estimator Drawer / Card */}
       {showYieldCalculator && (
@@ -407,6 +524,36 @@ export const FarmRecordsView: React.FC = () => {
         </div>
 
         {/* Plots Grid */}
+        {filteredPlots.length === 0 ? (
+          <div className="p-8 rounded-xl bg-[#f9f9f9] border border-[#e2e2e2] text-center space-y-3">
+            <p className="font-heading font-bold text-sm text-[#012d1d]">
+              {selectedRegistryFarm
+                ? `No crop cycle plots logged yet for ${selectedRegistryFarm.name} (${selectedRegistryFarm.lga}, ${selectedRegistryFarm.state})`
+                : 'No field plots match the active crop filter'}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {selectedRegistryFarm && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenPlotModalForFarm(selectedRegistryFarm)}
+                  className="h-9 px-4 rounded-lg bg-[#012d1d] text-white text-xs font-bold cursor-pointer"
+                >
+                  Log Plot for {selectedRegistryFarm.name}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedFarmId('all');
+                  setSelectedCropFilter('all');
+                }}
+                className="h-9 px-4 rounded-lg border border-[#c1c8c2] bg-white text-[#012d1d] text-xs font-semibold cursor-pointer"
+              >
+                Show All Plots
+              </button>
+            </div>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredPlots.map((plot) => {
             const currentStageIndex = GROWTH_STAGES.indexOf(plot.growthStage);
@@ -508,6 +655,7 @@ export const FarmRecordsView: React.FC = () => {
             );
           })}
         </div>
+        )}
       </div>
 
       {/* Add Plot Modal */}

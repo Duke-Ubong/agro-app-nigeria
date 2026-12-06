@@ -165,14 +165,14 @@ export const CreditView: React.FC = () => {
                     <span className="text-[#012d1d]">₦{ln.amount.toLocaleString()}</span>
                   </div>
                   <div className="text-[11px] text-[#717973]">
-                    Tenure: {ln.tenureMonths} Months • Rate: {ln.interestRate}%
+                    Tenure: {(ln as any).tenureMonths ?? ln.durationMonths} Months • Rate: {String(ln.interestRate).replace('%', '')}%
                   </div>
                   <div className="pt-1 flex justify-between items-center">
                     <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-[#ffdeac] text-[#281900]">
                       {ln.status.replace('_', ' ')}
                     </span>
                     <span className="text-[10px] text-[#717973]">
-                      Applied: {new Date(ln.appliedAt).toLocaleDateString()}
+                      Applied: {new Date((ln as any).appliedAt || ln.createdAt).toLocaleDateString()}
                     </span>
                   </div>
                 </div>

@@ -25,6 +25,10 @@ export const INITIAL_COOP_MEMBERS: CooperativeMember[] = [
     joinedDate: '2023-04-12',
     bankName: 'First Bank Nigeria',
     accountNumber: '3098***412',
+    registryFarmerId: 'frm_004',
+    registryStatus: 'Verified',
+    lastVerifiedDate: '2026-09-12',
+    farmsCount: 2,
   },
   {
     id: 'mem_002',
@@ -115,6 +119,10 @@ export const INITIAL_COOP_MEMBERS: CooperativeMember[] = [
     joinedDate: '2024-08-01',
     bankName: 'GTBank',
     accountNumber: '0142***991',
+    registryFarmerId: 'frm_008',
+    registryStatus: 'Unverified',
+    lastVerifiedDate: null,
+    farmsCount: 1,
   },
   {
     id: 'mem_007',

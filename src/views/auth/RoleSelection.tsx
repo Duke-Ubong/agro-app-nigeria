@@ -70,12 +70,12 @@ const ROLE_OPTIONS = [
   {
     id: 'institutional_admin' as UserRole,
     title: 'Institutional Admin',
-    subtitle: 'STATE AG DEV PROGRAMME (ADP)',
-    description: 'State-level farmer extension services, local voucher allocation, and harvest monitoring.',
+    subtitle: 'FEDERAL PROGRAMME & STATE ADP',
+    description: 'Nationwide biometric input vouchers, extension agent dispatch, cooperative KYC & yield audits, and NIRSAL credit underwriting across 36 states + FCT.',
     icon: 'domain',
     iconBg: 'bg-[#ede9fe]',
     iconColor: 'text-[#6d28d9]',
-    pills: ['Extension Work', 'State Subsidies', 'Cluster Verification']
+    pills: ['Input Vouchers', 'Extension Force', 'NIRSAL Credit']
   },
   {
     id: 'super_admin' as UserRole,

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { useApp } from '../../context/AppContext';
 
 interface IdentityVerificationProps {
   onComplete: () => void;
@@ -8,7 +9,13 @@ interface IdentityVerificationProps {
 
 export const IdentityVerification: React.FC<IdentityVerificationProps> = ({ onComplete, onSkip }) => {
   const { user, updateUser } = useAuth();
-  const [ninNumber, setNinNumber] = useState(user?.nin || '');
+  const { registryFarmers, activeDemoFarmerId, updateFarmerVerification } = useApp();
+  const activeFarmer =
+    registryFarmers.find((f) => f.id === activeDemoFarmerId) ||
+    registryFarmers.find((f) => f.nin === user?.nin) ||
+    registryFarmers[0];
+
+  const [ninNumber, setNinNumber] = useState(activeFarmer?.nin || user?.nin || '');
   const [cacNumber, setCacNumber] = useState(user?.cacNumber || '');
   const [idUploaded, setIdUploaded] = useState(false);
   const [selfieUploaded, setSelfieUploaded] = useState(false);
@@ -24,6 +31,14 @@ export const IdentityVerification: React.FC<IdentityVerificationProps> = ({ onCo
         nin: ninNumber,
         cacNumber: cacNumber,
       });
+      if (user?.role === 'farmer' && activeFarmer) {
+        updateFarmerVerification(
+          activeFarmer.id,
+          'Verified',
+          `NIN biometric & identity package completed via Farmer Portal (NIN ending ${ninNumber.slice(-4) || 'Verified'}).`,
+          'NIMC Self-Service & State ADP Desk'
+        );
+      }
       onComplete();
     }, 1200);
   };

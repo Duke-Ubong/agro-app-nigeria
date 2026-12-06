@@ -95,12 +95,12 @@ export const ProfileView: React.FC = () => {
               type="button"
               onClick={() => {
                 logout();
-                setIsSaved(true);
-                setTimeout(() => setIsSaved(false), 2000);
+                setActiveView('splash');
               }}
-              className="h-11 px-5 border border-[#ba1a1a] text-[#ba1a1a] font-bold text-xs rounded-full hover:bg-[#ffdad6] transition-colors"
+              className="h-11 px-5 border border-[#ba1a1a] text-[#ba1a1a] font-bold text-xs rounded-full hover:bg-[#ffdad6] transition-colors flex items-center gap-1.5"
             >
-              Reset to Default Farmer
+              <span className="material-symbols-outlined text-[16px]">logout</span>
+              <span>Sign Out</span>
             </button>
 
             <button

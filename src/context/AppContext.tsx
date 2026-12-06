@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
   Listing,
   Order,
@@ -11,6 +11,24 @@ import {
   MarketPrice,
   WeatherInfo,
   UserRole,
+  CooperativeMember,
+  WarehouseIntake,
+  BulkInputCampaign,
+  OfftakerContract,
+  MemberLoanRecord,
+  FarmPlot,
+  CropGrowthStage,
+  FarmerDeliveryPass,
+  DeliveryPassStatus,
+  VerifiedTransporter,
+  Farmer,
+  Farm,
+  Plot,
+  VerificationStatus,
+  SubsidyTranche,
+  FarmerVoucherRecord,
+  ColdStorageFacility,
+  ColdStorageBooking,
 } from '../types';
 import {
   INITIAL_LISTINGS,
@@ -23,11 +41,65 @@ import {
   MARKET_PRICES,
   WEATHER_DATA,
 } from '../data/mockData';
+import {
+  INITIAL_COOP_MEMBERS,
+  INITIAL_WAREHOUSE_INTAKES,
+  INITIAL_BULK_CAMPAIGNS,
+  INITIAL_OFFTAKER_CONTRACTS,
+  INITIAL_MEMBER_LOANS,
+} from '../data/cooperativeData';
+import {
+  INITIAL_FARM_PLOTS,
+  INITIAL_DELIVERY_PASSES,
+  VERIFIED_TRANSPORTERS,
+  estimateHaulageFreight,
+} from '../data/farmerData';
+import { INITIAL_REGISTRY_FARMERS } from '../data/farmerRegistryData';
+import {
+  INITIAL_SUBSIDY_TRANCHES,
+  INITIAL_FARMER_VOUCHERS,
+  evaluateVoucherEligibility,
+} from '../data/subsidyVoucherData';
+import {
+  INITIAL_COLD_FACILITIES,
+  INITIAL_COLD_BOOKINGS,
+  getCropColdProfile,
+} from '../data/coldChainData';
+
+const DEMO_STORAGE_KEY = 'agroapp_registry_demo_v2';
+
+interface PersistedDemoState {
+  version: 1;
+  activeDemoFarmerId?: string;
+  registryFarmers?: Farmer[];
+  subsidyTranches?: SubsidyTranche[];
+  farmerVouchers?: FarmerVoucherRecord[];
+  coopMembers?: CooperativeMember[];
+  farmPlots?: FarmPlot[];
+  farmerDeliveryPasses?: FarmerDeliveryPass[];
+  warehouseIntakes?: WarehouseIntake[];
+  auditLogs?: AuditLog[];
+  coldFacilities?: ColdStorageFacility[];
+  coldBookings?: ColdStorageBooking[];
+}
+
+function loadPersistedDemoState(): PersistedDemoState | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.localStorage.getItem(DEMO_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedDemoState;
+    if (parsed && parsed.version === 1) return parsed;
+  } catch (e) {
+    return null;
+  }
+  return null;
+}
 
 interface AppContextType {
   listings: Listing[];
-  addListing: (listing: Omit<Listing, 'id' | 'createdAt' | 'rating'>) => void;
-  createListing: (listing: Omit<Listing, 'id' | 'createdAt' | 'rating'>) => void;
+  addListing: (listing: Partial<Listing> & { title: string; price: number; availableQuantity: number }) => void;
+  createListing: (listing: Partial<Listing> & { title: string; price: number; availableQuantity: number }) => void;
   orders: Order[];
   addOrder: (order: Order) => void;
   createOrder: (listingId: string, quantity: number, buyer: User) => void;
@@ -35,10 +107,23 @@ interface AppContextType {
   transactions: Transaction[];
   walletTransactions: Transaction[];
   walletBalance: number;
-  addTransaction: (tx: Omit<Transaction, 'id' | 'timestamp' | 'reference'>) => void;
+  addTransaction: (
+    tx: Omit<Transaction, 'id' | 'timestamp' | 'reference' | 'userId' | 'category'> & {
+      userId?: string;
+      category?: Transaction['category'];
+      reference?: string;
+    }
+  ) => void;
+  withdrawFromWallet: (
+    amount: number,
+    bankCode: string,
+    bankName: string,
+    accountNumber: string,
+    accountName: string
+  ) => boolean;
   loans: LoanApplication[];
-  applyForLoan: (loanData: Omit<LoanApplication, 'id' | 'createdAt' | 'status'>) => void;
-  applyLoan: (loanData: Omit<LoanApplication, 'id' | 'createdAt' | 'status'>) => void;
+  applyForLoan: (loanData: any) => void;
+  applyLoan: (loanData: any) => void;
   updateLoanStatus: (loanId: string, status: LoanApplication['status']) => void;
   broadcasts: BroadcastMessage[];
   addBroadcast: (bc: Omit<BroadcastMessage, 'id' | 'createdAt'>) => void;
@@ -62,17 +147,188 @@ interface AppContextType {
   setActiveView: (view: string) => void;
   selectedStateFilter: string;
   setSelectedStateFilter: (state: string) => void;
+  // Cooperative domain state & actions
+  coopMembers: CooperativeMember[];
+  addCoopMember: (member: Omit<CooperativeMember, 'id' | 'joinedDate'>) => void;
+  updateCoopMember: (memberId: string, updates: Partial<CooperativeMember>) => void;
+  warehouseIntakes: WarehouseIntake[];
+  logWarehouseIntake: (intake: Omit<WarehouseIntake, 'id' | 'receiptNumber' | 'timestamp'>) => WarehouseIntake;
+  bulkInputCampaigns: BulkInputCampaign[];
+  createBulkInputCampaign: (campaign: Omit<BulkInputCampaign, 'id'>) => void;
+  joinBulkInputCampaign: (
+    campaignId: string,
+    memberId: string,
+    units: number,
+    paymentStatus: 'paid_cash' | 'financed_on_credit'
+  ) => void;
+  markBulkInputDistributed: (campaignId: string, memberId: string) => void;
+  offtakerContracts: OfftakerContract[];
+  updateContractProgress: (contractId: string, addedMT: number) => void;
+  memberLoans: MemberLoanRecord[];
+  recordLoanRepayment: (loanId: string, amountNaira: number) => void;
+  // Farmer domain state & actions
+  farmPlots: FarmPlot[];
+  addFarmPlot: (plot: Omit<FarmPlot, 'id'>) => void;
+  updateFarmPlotStage: (plotId: string, stage: CropGrowthStage) => void;
+  farmerDeliveryPasses: FarmerDeliveryPass[];
+  verifiedTransporters: VerifiedTransporter[];
+  createDeliveryPass: (
+    pass: Omit<FarmerDeliveryPass, 'id' | 'passCode' | 'status' | 'createdAt' | 'handoverPin'> & {
+      status?: DeliveryPassStatus;
+    }
+  ) => FarmerDeliveryPass;
+  claimDeliveryPass: (passId: string, transporter: VerifiedTransporter) => { ok: boolean; error?: string };
+  advanceDeliveryPassStage: (
+    passId: string,
+    nextStatus: DeliveryPassStatus,
+    pinAttempt?: string
+  ) => { ok: boolean; error?: string };
+  orderBulkInputForFarmer: (campaignId: string, units: number, paymentOption: 'cash' | 'credit') => void;
+  // Farmer & Farm Registry state & actions
+  registryFarmers: Farmer[];
+  activeDemoFarmerId: string;
+  setActiveDemoFarmerId: (farmerId: string) => void;
+  updateFarmerVerification: (
+    farmerId: string,
+    status: VerificationStatus,
+    note?: string,
+    verifierName?: string
+  ) => void;
+  registerFarmerWithFarm: (payload: {
+    fullName: string;
+    phone: string;
+    nin: string;
+    gender: 'Female' | 'Male';
+    state: string;
+    lga: string;
+    community: string;
+    cooperativeName?: string;
+    verificationStatus: VerificationStatus;
+    farmName: string;
+    farmSizeHectares: number;
+    primaryCrops: string[];
+    tenureType: Farm['tenureType'];
+    irrigationType: Farm['irrigationType'];
+    soilProfile?: string;
+    coordinatesLabel?: string;
+    initialPlot?: {
+      name: string;
+      crop: string;
+      variety: string;
+      areaHectares: number;
+      growthStage: CropGrowthStage;
+      plantingDate: string;
+    };
+  }) => Farmer;
+  addFarmToFarmer: (
+    farmerId: string,
+    farmPayload: {
+      name: string;
+      state: string;
+      lga: string;
+      community: string;
+      sizeHectares: number;
+      primaryCrops: string[];
+      tenureType: Farm['tenureType'];
+      irrigationType: Farm['irrigationType'];
+      soilProfile?: string;
+      coordinatesLabel?: string;
+      submittedByFarmer?: boolean;
+    }
+  ) => Farm | undefined;
+  updateFarmCoordinates: (farmerId: string, farmId: string, coordinatesLabel: string) => void;
+  updateSingleFarmVerification: (
+    farmerId: string,
+    farmId: string,
+    status: VerificationStatus,
+    verifierName?: string
+  ) => void;
+  addPlotToFarm: (
+    farmerId: string,
+    farmId: string,
+    plotPayload: {
+      name: string;
+      crop: string;
+      variety: string;
+      areaHectares: number;
+      growthStage: CropGrowthStage;
+      plantingDate: string;
+      soilType?: string;
+    }
+  ) => { ok: boolean; error?: string };
+  // Registry-gated Subsidy & Voucher Ledger
+  subsidyTranches: SubsidyTranche[];
+  farmerVouchers: FarmerVoucherRecord[];
+  createSubsidyTranche: (payload: {
+    programmeName: string;
+    state: string;
+    lgaHub: string;
+    inputCategory: SubsidyTranche['inputCategory'];
+    inputItem: string;
+    unit: string;
+    unitsPerHectareQuota: number;
+    subsidizedPriceNaira: number;
+    retailPriceNaira: number;
+    allocatedUnits: number;
+    agroDealerName: string;
+    season: string;
+  }) => SubsidyTranche;
+  issueFarmerVoucher: (
+    farmerId: string,
+    trancheId: string,
+    requestedUnits?: number
+  ) => { ok: boolean; record: FarmerVoucherRecord; message: string };
+  redeemFarmerVoucher: (voucherId: string) => void;
+  // Cold-Chain & Perishable Preservation domain
+  coldFacilities: ColdStorageFacility[];
+  coldBookings: ColdStorageBooking[];
+  bookSolarColdRoom: (payload: {
+    facilityId: string;
+    chamberId: string;
+    farmerId: string;
+    farmerName: string;
+    originFarmName: string;
+    crop: string;
+    crateCount: number;
+    plannedDays: number;
+  }) => { ok: boolean; booking?: ColdStorageBooking; error?: string };
+  consolidateColdWarehouseIntake: (payload: {
+    warehouseId: string;
+    chamberId: string;
+    bookingId?: string;
+    deliveryPassId?: string;
+    farmerId: string;
+    farmerName: string;
+    originFarmName: string;
+    crop: string;
+    crateCount: number;
+    weightMT: number;
+    moistureOrQualityNote?: string;
+    plannedDays: number;
+  }) => { ok: boolean; intake?: WarehouseIntake; coldEwrNumber?: string; error?: string };
+  bookColdVanFromStorage: (
+    bookingId: string,
+    destinationWarehouse: string,
+    transporterId?: string
+  ) => { ok: boolean; pass?: FarmerDeliveryPass; error?: string };
+  toggleFacilitySensorAlert: (facilityId: string, simulateBreach?: boolean) => void;
+  resetDemoData: () => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [persistedSnapshot] = useState<PersistedDemoState | null>(() => loadPersistedDemoState());
+
   const [listings, setListings] = useState<Listing[]>(INITIAL_LISTINGS);
   const [orders, setOrders] = useState<Order[]>(INITIAL_ORDERS);
   const [transactions, setTransactions] = useState<Transaction[]>(INITIAL_TRANSACTIONS);
+  const [walletBalance, setWalletBalance] = useState<number>(4500000);
   const [loans, setLoans] = useState<LoanApplication[]>(INITIAL_LOANS);
   const [broadcasts, setBroadcasts] = useState<BroadcastMessage[]>(BROADCAST_MESSAGES);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(INITIAL_AUDIT_LOGS);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(
+    () => persistedSnapshot?.auditLogs || INITIAL_AUDIT_LOGS
+  );
   const [usersList, setUsersList] = useState<User[]>(INITIAL_USERS);
   const [language, setLanguage] = useState<Language>('en');
   const [lowBandwidthMode, setLowBandwidthMode] = useState<boolean>(false);
@@ -90,15 +346,118 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   const [selectedStateFilter, setSelectedStateFilter] = useState<string>('All States');
 
-  const addListing = (listingData: Omit<Listing, 'id' | 'createdAt' | 'rating'>) => {
+  // Cooperative domain state
+  const [coopMembers, setCoopMembers] = useState<CooperativeMember[]>(
+    () => persistedSnapshot?.coopMembers || INITIAL_COOP_MEMBERS
+  );
+  const [warehouseIntakes, setWarehouseIntakes] = useState<WarehouseIntake[]>(
+    () => persistedSnapshot?.warehouseIntakes || INITIAL_WAREHOUSE_INTAKES
+  );
+  const [bulkInputCampaigns, setBulkInputCampaigns] = useState<BulkInputCampaign[]>(INITIAL_BULK_CAMPAIGNS);
+  const [offtakerContracts, setOfftakerContracts] = useState<OfftakerContract[]>(INITIAL_OFFTAKER_CONTRACTS);
+  const [memberLoans, setMemberLoans] = useState<MemberLoanRecord[]>(INITIAL_MEMBER_LOANS);
+
+  // Farmer domain state
+  const [farmPlots, setFarmPlots] = useState<FarmPlot[]>(
+    () => persistedSnapshot?.farmPlots || INITIAL_FARM_PLOTS
+  );
+  const [farmerDeliveryPasses, setFarmerDeliveryPasses] = useState<FarmerDeliveryPass[]>(
+    () => persistedSnapshot?.farmerDeliveryPasses || INITIAL_DELIVERY_PASSES
+  );
+
+  // Farmer & Farm Registry state (backfills canonical Abebe Usman seed if missing from earlier snapshot)
+  const [registryFarmers, setRegistryFarmers] = useState<Farmer[]>(() => {
+    const saved = persistedSnapshot?.registryFarmers;
+    if (!saved || saved.length === 0) return INITIAL_REGISTRY_FARMERS;
+    const hasCanonicalFarmer = saved.some((f) => f.id === 'frm_000' || f.nin === '12345678901');
+    return hasCanonicalFarmer ? saved : [INITIAL_REGISTRY_FARMERS[0], ...saved];
+  });
+  const [activeDemoFarmerId, setActiveDemoFarmerId] = useState<string>(
+    () => persistedSnapshot?.activeDemoFarmerId || 'frm_000'
+  );
+
+  // Registry-gated Subsidy & Voucher Ledger state
+  const [subsidyTranches, setSubsidyTranches] = useState<SubsidyTranche[]>(
+    () => persistedSnapshot?.subsidyTranches || INITIAL_SUBSIDY_TRANCHES
+  );
+  const [farmerVouchers, setFarmerVouchers] = useState<FarmerVoucherRecord[]>(() => {
+    const saved = persistedSnapshot?.farmerVouchers;
+    if (!saved || saved.length === 0) return INITIAL_FARMER_VOUCHERS;
+    const hasCanonicalVoucher = saved.some((v) => v.id === 'fv_000' || v.farmerId === 'frm_000');
+    return hasCanonicalVoucher ? saved : [INITIAL_FARMER_VOUCHERS[0], ...saved];
+  });
+
+  // Cold-Chain & Perishable Storage state
+  const [coldFacilities, setColdFacilities] = useState<ColdStorageFacility[]>(
+    () => persistedSnapshot?.coldFacilities || INITIAL_COLD_FACILITIES
+  );
+  const [coldBookings, setColdBookings] = useState<ColdStorageBooking[]>(
+    () => persistedSnapshot?.coldBookings || INITIAL_COLD_BOOKINGS
+  );
+
+  useEffect(() => {
+    try {
+      if (typeof window === 'undefined') return;
+      const payload: PersistedDemoState = {
+        version: 1,
+        activeDemoFarmerId,
+        registryFarmers,
+        subsidyTranches,
+        farmerVouchers,
+        coopMembers,
+        farmPlots,
+        farmerDeliveryPasses,
+        warehouseIntakes,
+        auditLogs,
+        coldFacilities,
+        coldBookings,
+      };
+      window.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(payload));
+    } catch (e) {
+      // Ignore storage quota errors cleanly
+    }
+  }, [
+    activeDemoFarmerId,
+    registryFarmers,
+    subsidyTranches,
+    farmerVouchers,
+    coopMembers,
+    farmPlots,
+    farmerDeliveryPasses,
+    warehouseIntakes,
+    auditLogs,
+    coldFacilities,
+    coldBookings,
+  ]);
+
+  const addListing = (listingData: any) => {
     const newListing: Listing = {
-      ...listingData,
       id: `lst_${Date.now()}`,
-      createdAt: new Date().toISOString(),
+      title: listingData.title,
+      cropType: listingData.cropType || listingData.crop || 'Grains',
+      category: listingData.category === 'Grains & Cereals' ? 'Grains' : listingData.category || 'Grains',
+      price: listingData.price,
+      unit: listingData.unit || '50kg Bag',
+      quantity: listingData.quantity ?? listingData.availableQuantity ?? 0,
+      availableQuantity: listingData.availableQuantity ?? listingData.quantity ?? 0,
+      minOrder: listingData.minOrder ?? listingData.minOrderQuantity ?? 1,
+      locationState: listingData.locationState || 'Ogun State',
+      locationLga: listingData.locationLga || 'Central',
+      sellerId: listingData.sellerId || 'usr_farmer_1',
+      sellerName: listingData.sellerName || 'Verified Producer',
+      sellerRole: listingData.sellerRole || 'farmer',
+      sellerVerified: listingData.sellerVerified ?? listingData.isCertified ?? true,
+      imageUrl:
+        listingData.imageUrl ||
+        'https://images.unsplash.com/photo-1551754655-cd27e38d2076?w=600&auto=format&fit=crop&q=80',
       rating: 5.0,
+      description: listingData.description || '',
+      moistureContent: listingData.moistureContent,
+      grade: listingData.grade,
+      createdAt: new Date().toISOString(),
     };
     setListings((prev) => [newListing, ...prev]);
-    addAuditLog(listingData.sellerName, listingData.sellerRole, 'CREATE_LISTING', `Created listing ${newListing.title}`);
+    addAuditLog(newListing.sellerName, newListing.sellerRole, 'CREATE_LISTING', `Created listing ${newListing.title}`);
   };
 
   const createOrder = (listingId: string, quantity: number, buyer: User) => {
@@ -129,7 +488,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setOrders((prev) => [newOrder, ...prev]);
 
-    // Update listing available quantity
     setListings((prev) =>
       prev.map((l) =>
         l.id === listingId
@@ -138,7 +496,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       )
     );
 
-    // Record escrow hold transaction
     addTransaction({
       userId: buyer.id,
       type: 'escrow_hold',
@@ -162,7 +519,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const order = orders.find((o) => o.id === orderId);
     if (order) {
       if (status === 'completed' || status === 'delivered') {
-        // Release Escrow to Seller
         addTransaction({
           userId: order.sellerId,
           type: 'escrow_release',
@@ -176,25 +532,71 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const addTransaction = (txData: Omit<Transaction, 'id' | 'timestamp' | 'reference'>) => {
+  const addTransaction = (txData: any) => {
     const newTx: Transaction = {
+      userId: txData.userId || 'usr_farmer_1',
+      category: txData.category || (txData.type === 'credit' ? 'Wallet Top-up' : 'Withdrawal'),
       ...txData,
       id: `tx_${Date.now().toString().slice(-4)}`,
       timestamp: new Date().toISOString(),
-      reference: `REF-${Math.floor(100000 + Math.random() * 900000)}`,
+      reference: txData.reference || `REF-${Math.floor(100000 + Math.random() * 900000)}`,
     };
     setTransactions((prev) => [newTx, ...prev]);
+    if (txData.type === 'credit' && txData.status === 'completed') {
+      setWalletBalance((prev) => prev + txData.amount);
+    } else if (txData.type === 'debit' && txData.status === 'completed') {
+      setWalletBalance((prev) => Math.max(0, prev - txData.amount));
+    }
   };
 
-  const applyForLoan = (loanData: Omit<LoanApplication, 'id' | 'createdAt' | 'status'>) => {
+  const withdrawFromWallet = (
+    amount: number,
+    _bankCode: string,
+    bankName: string,
+    accountNumber: string,
+    accountName: string
+  ): boolean => {
+    if (amount <= 0 || amount > walletBalance) return false;
+    addTransaction({
+      userId: 'usr_farmer_1',
+      type: 'debit',
+      amount,
+      description: `NIBSS Payout to ${bankName} (${accountNumber}) - ${accountName}`,
+      category: 'Withdrawal',
+      status: 'completed',
+    });
+    addAuditLog(accountName, 'farmer', 'WALLET_WITHDRAWAL', `Withdrew ₦${amount.toLocaleString()} to ${bankName}`);
+    return true;
+  };
+
+  const applyForLoan = (loanData: any) => {
+    const duration = loanData.durationMonths ?? loanData.tenureMonths ?? 6;
     const newLoan: LoanApplication = {
-      ...loanData,
       id: `loan_${Date.now().toString().slice(-4)}`,
-      status: 'pending',
+      applicantId: loanData.applicantId || loanData.farmerId || 'usr_farmer_1',
+      applicantName: loanData.applicantName || 'Verified Farmer',
+      applicantRole: loanData.applicantRole || 'farmer',
+      applicantState: loanData.applicantState || 'Kaduna State',
+      amount: loanData.amount,
+      durationMonths: duration,
+      purpose: loanData.purpose,
+      collateral: loanData.collateral || 'Cooperative Harvest Guarantee',
+      status: loanData.status === 'under_review' ? 'pending' : loanData.status || 'pending',
+      repaymentEstimate: loanData.repaymentEstimate ?? Math.round(loanData.amount * 1.05),
+      interestRate:
+        typeof loanData.interestRate === 'number'
+          ? `${loanData.interestRate}% Seasonal Subsidized`
+          : loanData.interestRate || '5% Seasonal Subsidized',
+      expectedRepaymentDate: loanData.expectedRepaymentDate || 'October 2026',
       createdAt: new Date().toISOString(),
     };
     setLoans((prev) => [newLoan, ...prev]);
-    addAuditLog(loanData.applicantName, loanData.applicantRole, 'APPLY_LOAN', `Applied for credit of ₦${loanData.amount.toLocaleString()}`);
+    addAuditLog(
+      newLoan.applicantName,
+      newLoan.applicantRole,
+      'APPLY_LOAN',
+      `Applied for credit of ₦${newLoan.amount.toLocaleString()}`
+    );
   };
 
   const updateLoanStatus = (loanId: string, status: LoanApplication['status']) => {
@@ -242,6 +644,1262 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addAuditLog('Super Admin', 'super_admin', 'DELETE_USER', `Deleted user ${userId}`);
   };
 
+  // Cooperative actions
+  const addCoopMember = (member: Omit<CooperativeMember, 'id' | 'joinedDate'>) => {
+    const newMember: CooperativeMember = {
+      ...member,
+      id: `mem_${Date.now().toString().slice(-4)}`,
+      joinedDate: new Date().toISOString().split('T')[0],
+    };
+    setCoopMembers((prev) => [newMember, ...prev]);
+    addAuditLog('Cooperative Secretary', 'cooperative', 'ENROLL_MEMBER', `Enrolled ${newMember.name} into ${newMember.cluster}`);
+  };
+
+  const updateCoopMember = (memberId: string, updates: Partial<CooperativeMember>) => {
+    setCoopMembers((prev) => prev.map((m) => (m.id === memberId ? { ...m, ...updates } : m)));
+  };
+
+  const logWarehouseIntake = (
+    intakeData: Omit<WarehouseIntake, 'id' | 'receiptNumber' | 'timestamp'>
+  ): WarehouseIntake => {
+    const newIntake: WarehouseIntake = {
+      ...intakeData,
+      id: `intk_${Date.now().toString().slice(-4)}`,
+      receiptNumber: `WHR-OG-2025-${Math.floor(1000 + Math.random() * 9000)}`,
+      timestamp: new Date().toISOString(),
+    };
+    setWarehouseIntakes((prev) => [newIntake, ...prev]);
+    setCoopMembers((prev) =>
+      prev.map((m) =>
+        m.id === intakeData.farmerId
+          ? {
+              ...m,
+              totalAggregatedMT: Number((m.totalAggregatedMT + intakeData.netWeightMT).toFixed(2)),
+              loanBalanceNaira: Math.max(0, m.loanBalanceNaira - intakeData.harvestDeductionNaira),
+            }
+          : m
+      )
+    );
+    if (intakeData.harvestDeductionNaira > 0) {
+      setMemberLoans((prev) =>
+        prev.map((loan) => {
+          if (loan.memberId !== intakeData.farmerId || loan.status === 'fully_repaid') return loan;
+          const applied = Math.min(loan.outstandingBalanceNaira, intakeData.harvestDeductionNaira);
+          const remaining = loan.outstandingBalanceNaira - applied;
+          return {
+            ...loan,
+            amountRepaidNaira: loan.amountRepaidNaira + applied,
+            outstandingBalanceNaira: remaining,
+            status: remaining <= 0 ? 'fully_repaid' : 'partially_repaid',
+          };
+        })
+      );
+    }
+    if (intakeData.deliveryPassId) {
+      const linkedPass = farmerDeliveryPasses.find((p) => p.id === intakeData.deliveryPassId);
+      const settledAt = new Date().toISOString();
+      setFarmerDeliveryPasses((prev) =>
+        prev.map((p) =>
+          p.id === intakeData.deliveryPassId
+            ? {
+                ...p,
+                status: 'settled',
+                receiptId: newIntake.receiptNumber,
+                freightSettled: Boolean(intakeData.freightFeeDeductedNaira || p.estimatedFreightFeeNaira),
+                milestoneTimestamps: {
+                  ...(p.milestoneTimestamps || {}),
+                  weighed: settledAt,
+                  settled: settledAt,
+                },
+              }
+            : p
+        )
+      );
+
+      const freightAmount = intakeData.freightFeeDeductedNaira ?? linkedPass?.estimatedFreightFeeNaira ?? 0;
+      if (freightAmount > 0 && linkedPass?.transporterId) {
+        addTransaction({
+          userId: linkedPass.transporterId,
+          type: 'credit',
+          amount: freightAmount,
+          description: `Haulage settlement for Pass ${linkedPass.passCode} (${newIntake.receiptNumber})`,
+          category: 'Freight Fee',
+          status: 'completed',
+        });
+      }
+    }
+
+    addAuditLog(
+      intakeData.intakeOfficer,
+      'cooperative',
+      'LOG_WAREHOUSE_INTAKE',
+      `Issued ${newIntake.receiptNumber} for ${intakeData.netWeightMT} MT ${intakeData.crop} from ${intakeData.farmerName}${
+        intakeData.passCode ? ` (Pass ${intakeData.passCode})` : ''
+      }`
+    );
+    return newIntake;
+  };
+
+  const createBulkInputCampaign = (campaignData: Omit<BulkInputCampaign, 'id'>) => {
+    const newCampaign: BulkInputCampaign = {
+      ...campaignData,
+      id: `bulk_${Date.now().toString().slice(-4)}`,
+    };
+    setBulkInputCampaigns((prev) => [newCampaign, ...prev]);
+    addAuditLog('Cooperative Procurement', 'cooperative', 'CREATE_BULK_POOL', `Opened bulk pool: ${newCampaign.title}`);
+  };
+
+  const joinBulkInputCampaign = (
+    campaignId: string,
+    memberId: string,
+    units: number,
+    paymentStatus: 'paid_cash' | 'financed_on_credit'
+  ) => {
+    const member = coopMembers.find((m) => m.id === memberId);
+    if (!member || units <= 0) return;
+    setBulkInputCampaigns((prev) =>
+      prev.map((c) => {
+        if (c.id !== campaignId) return c;
+        const existingIdx = c.participatingMembers.findIndex((pm) => pm.memberId === memberId);
+        const updatedMembers = [...c.participatingMembers];
+        if (existingIdx >= 0) {
+          updatedMembers[existingIdx] = {
+            ...updatedMembers[existingIdx],
+            unitsRequested: updatedMembers[existingIdx].unitsRequested + units,
+            paymentStatus,
+          };
+        } else {
+          updatedMembers.push({
+            memberId,
+            memberName: member.name,
+            unitsRequested: units,
+            paymentStatus,
+            distributed: false,
+          });
+        }
+        return {
+          ...c,
+          committedUnits: c.committedUnits + units,
+          participatingMembers: updatedMembers,
+        };
+      })
+    );
+    addAuditLog('Cooperative Inputs', 'cooperative', 'ALLOCATE_BULK_INPUT', `Allocated ${units} units to ${member.name}`);
+  };
+
+  const markBulkInputDistributed = (campaignId: string, memberId: string) => {
+    setBulkInputCampaigns((prev) =>
+      prev.map((c) =>
+        c.id === campaignId
+          ? {
+              ...c,
+              participatingMembers: c.participatingMembers.map((pm) =>
+                pm.memberId === memberId ? { ...pm, distributed: true } : pm
+              ),
+            }
+          : c
+      )
+    );
+  };
+
+  const updateContractProgress = (contractId: string, addedMT: number) => {
+    setOfftakerContracts((prev) =>
+      prev.map((c) => {
+        if (c.id !== contractId) return c;
+        const nextFulfilled = Math.min(c.targetVolumeMT, c.fulfilledVolumeMT + addedMT);
+        return {
+          ...c,
+          fulfilledVolumeMT: nextFulfilled,
+          status: nextFulfilled >= c.targetVolumeMT ? 'fulfilled' : 'in_fulfillment',
+        };
+      })
+    );
+  };
+
+  const recordLoanRepayment = (loanId: string, amountNaira: number) => {
+    if (amountNaira <= 0) return;
+    setMemberLoans((prev) =>
+      prev.map((l) => {
+        if (l.id !== loanId) return l;
+        const applied = Math.min(l.outstandingBalanceNaira, amountNaira);
+        const remaining = Math.max(0, l.outstandingBalanceNaira - applied);
+        return {
+          ...l,
+          amountRepaidNaira: l.amountRepaidNaira + applied,
+          outstandingBalanceNaira: remaining,
+          status: remaining <= 0 ? 'fully_repaid' : 'partially_repaid',
+        };
+      })
+    );
+    addTransaction({
+      userId: 'usr_farmer_1',
+      type: 'debit',
+      amount: amountNaira,
+      description: `Seasonal input loan repayment (#${loanId})`,
+      category: 'Loan Repayment',
+      status: 'completed',
+    });
+  };
+
+  // Farmer actions
+  const addFarmPlot = (plotData: Omit<FarmPlot, 'id'>) => {
+    const newPlot: FarmPlot = {
+      ...plotData,
+      id: `plot_${Date.now().toString().slice(-4)}`,
+    };
+    setFarmPlots((prev) => [newPlot, ...prev]);
+    addAuditLog('Farmer', 'farmer', 'ADD_FARM_PLOT', `Registered plot ${newPlot.name} (${newPlot.hectares} Ha)`);
+  };
+
+  const updateFarmPlotStage = (plotId: string, stage: CropGrowthStage) => {
+    setFarmPlots((prev) => prev.map((p) => (p.id === plotId ? { ...p, growthStage: stage } : p)));
+  };
+
+  const createDeliveryPass: AppContextType['createDeliveryPass'] = (passData) => {
+    const now = new Date().toISOString();
+    const initialStatus: DeliveryPassStatus =
+      passData.status ||
+      (passData.assignmentMode === 'open_pool'
+        ? 'open_for_dispatch'
+        : passData.assignmentMode === 'self_haul'
+        ? 'scheduled'
+        : 'assigned');
+
+    const newPass: FarmerDeliveryPass = {
+      ...passData,
+      id: `pass_${Date.now().toString().slice(-5)}`,
+      passCode: `DP-${Math.floor(10000 + Math.random() * 89999)}`,
+      handoverPin: Math.floor(1000 + Math.random() * 9000).toString(),
+      handoverVerified: passData.assignmentMode === 'self_haul',
+      freightSettled: false,
+      status: initialStatus,
+      milestoneTimestamps: {
+        [initialStatus]: now,
+      },
+      createdAt: now,
+    };
+    setFarmerDeliveryPasses((prev) => [newPass, ...prev]);
+    addAuditLog(
+      passData.farmerName,
+      'farmer',
+      'CREATE_DELIVERY_PASS',
+      `Generated pass ${newPass.passCode} (${newPass.assignmentMode || 'verified_fleet'}) for ${passData.estimatedWeightMT} MT ${passData.crop} from ${
+        passData.originFarmName || 'Registered Farm'
+      }`
+    );
+    return newPass;
+  };
+
+  const claimDeliveryPass: AppContextType['claimDeliveryPass'] = (passId, transporter) => {
+    const targetPass = farmerDeliveryPasses.find((p) => p.id === passId);
+    if (!targetPass) {
+      return { ok: false, error: 'Delivery pass could not be located.' };
+    }
+    if (targetPass.status !== 'open_for_dispatch') {
+      return { ok: false, error: 'This haulage job has already been claimed.' };
+    }
+    if (transporter.maxCapacityMT < targetPass.estimatedWeightMT) {
+      return {
+        ok: false,
+        error: `Vehicle capacity (${transporter.maxCapacityMT} MT) is below estimated load (${targetPass.estimatedWeightMT} MT).`,
+      };
+    }
+
+    const now = new Date().toISOString();
+    setFarmerDeliveryPasses((prev) =>
+      prev.map((p) =>
+        p.id === passId
+          ? {
+              ...p,
+              transporterId: transporter.id,
+              transporterName: transporter.companyName,
+              transporterPhone: transporter.phone,
+              vehicleType: transporter.vehicleType,
+              vehicleCapacityMT: transporter.maxCapacityMT,
+              vehiclePlateNumber: transporter.licensePlate,
+              status: 'assigned',
+              milestoneTimestamps: {
+                ...(p.milestoneTimestamps || {}),
+                assigned: now,
+              },
+            }
+          : p
+      )
+    );
+
+    addAuditLog(
+      transporter.companyName,
+      'transporter',
+      'CLAIM_DELIVERY_PASS',
+      `Claimed farm pickup ${targetPass.passCode} (${targetPass.estimatedWeightMT} MT ${targetPass.crop}) with plate ${transporter.licensePlate}`
+    );
+    return { ok: true };
+  };
+
+  const advanceDeliveryPassStage: AppContextType['advanceDeliveryPassStage'] = (
+    passId,
+    nextStatus,
+    pinAttempt
+  ) => {
+    const targetPass = farmerDeliveryPasses.find((p) => p.id === passId);
+    if (!targetPass) {
+      return { ok: false, error: 'Delivery pass not found.' };
+    }
+
+    if (
+      nextStatus === 'picked_up' &&
+      targetPass.assignmentMode !== 'self_haul' &&
+      targetPass.handoverPin
+    ) {
+      if (!pinAttempt || pinAttempt.trim() !== targetPass.handoverPin) {
+        return {
+          ok: false,
+          error: 'Handover PIN does not match the farmer’s 4-digit gate code.',
+        };
+      }
+    }
+
+    const now = new Date().toISOString();
+    setFarmerDeliveryPasses((prev) =>
+      prev.map((p) =>
+        p.id === passId
+          ? {
+              ...p,
+              status: nextStatus,
+              handoverVerified:
+                nextStatus === 'picked_up' || nextStatus === 'arrived_at_gate'
+                  ? true
+                  : p.handoverVerified,
+              milestoneTimestamps: {
+                ...(p.milestoneTimestamps || {}),
+                [nextStatus]: now,
+              },
+            }
+          : p
+      )
+    );
+
+    addAuditLog(
+      targetPass.transporterName || targetPass.farmerName,
+      targetPass.assignmentMode === 'self_haul' ? 'farmer' : 'transporter',
+      'DELIVERY_PASS_MILESTONE',
+      `Pass ${targetPass.passCode} updated to ${nextStatus.replace(/_/g, ' ')}`
+    );
+    return { ok: true };
+  };
+
+  const orderBulkInputForFarmer = (campaignId: string, units: number, paymentOption: 'cash' | 'credit') => {
+    const campaign = bulkInputCampaigns.find((c) => c.id === campaignId);
+    const defaultMember = coopMembers[0];
+    if (!campaign || !defaultMember || units <= 0) return;
+
+    const paymentStatus = paymentOption === 'cash' ? 'paid_cash' : 'financed_on_credit';
+    joinBulkInputCampaign(campaignId, defaultMember.id, units, paymentStatus);
+
+    const totalCost = campaign.groupDiscountPriceNaira * units;
+    if (paymentOption === 'cash') {
+      addTransaction({
+        userId: 'usr_farmer_1',
+        type: 'debit',
+        amount: totalCost,
+        description: `Bulk input purchase: ${units} ${campaign.unit} (${campaign.title})`,
+        category: 'Input Purchase',
+        status: 'completed',
+      });
+    } else {
+      const newLoan: MemberLoanRecord = {
+        id: `ln_${Date.now().toString().slice(-4)}`,
+        memberId: defaultMember.id,
+        memberName: defaultMember.name,
+        cluster: defaultMember.cluster,
+        cropSeason: 'Current Season',
+        loanType: 'Input Package (Fertilizer + Seeds)',
+        amountGrantedNaira: totalCost,
+        amountRepaidNaira: 0,
+        outstandingBalanceNaira: totalCost,
+        interestRatePercent: 5.0,
+        disbursedDate: new Date().toISOString().split('T')[0],
+        dueDate: '2026-10-31',
+        status: 'active',
+        harvestDeductionTonsCommitted: Number((totalCost / 480000).toFixed(1)),
+      };
+      setMemberLoans((prev) => [newLoan, ...prev]);
+    }
+  };
+
+  // Farmer & Farm Registry actions
+  const updateFarmerVerification = (
+    farmerId: string,
+    status: VerificationStatus,
+    note?: string,
+    verifierName = 'Federal & State ADP Registry Desk'
+  ) => {
+    const today = new Date().toISOString().split('T')[0];
+    const nextVerifiedDate = status === 'Unverified' ? null : today;
+    const targetFarmer = registryFarmers.find((f) => f.id === farmerId);
+
+    setRegistryFarmers((prev) =>
+      prev.map((farmer) => {
+        if (farmer.id !== farmerId) return farmer;
+        return {
+          ...farmer,
+          verificationStatus: status,
+          lastVerifiedDate: nextVerifiedDate,
+          verifierName,
+          verificationNote: note !== undefined ? note : farmer.verificationNote,
+          farms: farmer.farms.map((farm) => ({
+            ...farm,
+            verificationStatus: status,
+            lastVerifiedDate: nextVerifiedDate,
+          })),
+        };
+      })
+    );
+
+    if (targetFarmer?.linkedCoopMemberId) {
+      const mappedKyc: CooperativeMember['kycStatus'] =
+        status === 'Verified' ? 'verified' : status === 'Provisional' ? 'pending' : 'unverified';
+      setCoopMembers((prev) =>
+        prev.map((m) =>
+          m.id === targetFarmer.linkedCoopMemberId
+            ? {
+                ...m,
+                kycStatus: mappedKyc,
+                registryStatus: status,
+                lastVerifiedDate: nextVerifiedDate,
+              }
+            : m
+        )
+      );
+    }
+
+    addAuditLog(
+      verifierName,
+      'gov_admin',
+      'FARMER_VERIFICATION_UPDATED',
+      `Set ${targetFarmer?.fullName || farmerId} (${targetFarmer?.farmerCode || farmerId}) to ${status}${note ? ` — ${note}` : ''}`
+    );
+  };
+
+  const registerFarmerWithFarm: AppContextType['registerFarmerWithFarm'] = (payload) => {
+    const today = new Date().toISOString().split('T')[0];
+    const suffix = Date.now().toString().slice(-4);
+    const statePrefix = payload.state.replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase() || 'NG';
+    const lgaPrefix = payload.lga.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'LGA';
+    const farmerId = `frm_${Date.now()}`;
+    const farmId = `farm_${Date.now()}`;
+    const lastVerifiedDate = payload.verificationStatus === 'Unverified' ? null : today;
+
+    const plots: Plot[] | undefined = payload.initialPlot
+      ? [
+          {
+            id: `rplot_${Date.now()}`,
+            plotCode: `PLT-${statePrefix}-${suffix}A`,
+            farmId,
+            name: payload.initialPlot.name,
+            crop: payload.initialPlot.crop,
+            variety: payload.initialPlot.variety,
+            areaHectares: payload.initialPlot.areaHectares,
+            growthStage: payload.initialPlot.growthStage,
+            plantingDate: payload.initialPlot.plantingDate,
+          },
+        ]
+      : undefined;
+
+    const initialFarm: Farm = {
+      id: farmId,
+      farmCode: `FRM-${statePrefix}-${lgaPrefix}-${suffix}`,
+      farmerId,
+      name: payload.farmName,
+      state: payload.state,
+      lga: payload.lga,
+      community: payload.community,
+      sizeHectares: payload.farmSizeHectares,
+      primaryCrops: payload.primaryCrops,
+      tenureType: payload.tenureType,
+      irrigationType: payload.irrigationType,
+      soilProfile: payload.soilProfile || 'Loamy Sand',
+      coordinatesLabel: payload.coordinatesLabel,
+      verificationStatus: payload.verificationStatus,
+      lastVerifiedDate,
+      plots,
+    };
+
+    const newFarmer: Farmer = {
+      id: farmerId,
+      farmerCode: `FMAFS-${statePrefix}-${suffix}`,
+      fullName: payload.fullName.trim(),
+      phone: payload.phone.trim(),
+      nin: payload.nin.trim(),
+      gender: payload.gender,
+      state: payload.state,
+      lga: payload.lga,
+      community: payload.community.trim(),
+      cooperativeName: payload.cooperativeName?.trim() || undefined,
+      primaryCrops: payload.primaryCrops,
+      totalFarmSizeHectares: payload.farmSizeHectares,
+      verificationStatus: payload.verificationStatus,
+      lastVerifiedDate,
+      registeredDate: today,
+      verifierName: payload.verificationStatus === 'Unverified' ? undefined : 'Federal & State ADP Registry Desk',
+      verificationNote:
+        payload.verificationStatus === 'Unverified'
+          ? 'Newly captured in portal; awaiting field boundary verification.'
+          : 'Registered and initial parcel verified via portal enrollment.',
+      farms: [initialFarm],
+    };
+
+    setRegistryFarmers((prev) => [newFarmer, ...prev]);
+    addAuditLog(
+      'Registry Enrollment Officer',
+      'gov_admin',
+      'REGISTER_FARMER_FARM',
+      `Registered ${newFarmer.fullName} (${newFarmer.farmerCode}) with ${initialFarm.sizeHectares} Ha in ${newFarmer.lga}, ${newFarmer.state}`
+    );
+    return newFarmer;
+  };
+
+  const addFarmToFarmer: AppContextType['addFarmToFarmer'] = (farmerId, farmPayload) => {
+    const today = new Date().toISOString().split('T')[0];
+    const suffix = Date.now().toString().slice(-4);
+    const statePrefix = farmPayload.state.replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase() || 'NG';
+    const lgaPrefix = farmPayload.lga.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'LGA';
+    const targetFarmer = registryFarmers.find((f) => f.id === farmerId);
+    if (!targetFarmer) return undefined;
+
+    const newFarm: Farm = {
+      id: `farm_${Date.now()}`,
+      farmCode: `FRM-${statePrefix}-${lgaPrefix}-${suffix}`,
+      farmerId,
+      name: farmPayload.name.trim(),
+      state: farmPayload.state,
+      lga: farmPayload.lga,
+      community: farmPayload.community.trim(),
+      sizeHectares: Number(farmPayload.sizeHectares.toFixed(2)),
+      primaryCrops: farmPayload.primaryCrops,
+      tenureType: farmPayload.tenureType,
+      irrigationType: farmPayload.irrigationType,
+      soilProfile: farmPayload.soilProfile || 'Sandy Loam',
+      coordinatesLabel: farmPayload.coordinatesLabel?.trim() || undefined,
+      verificationStatus: 'Provisional',
+      lastVerifiedDate: farmPayload.submittedByFarmer ? null : today,
+    };
+
+    setRegistryFarmers((prev) =>
+      prev.map((farmer) => {
+        if (farmer.id !== farmerId) return farmer;
+        const mergedCrops = Array.from(new Set([...farmer.primaryCrops, ...farmPayload.primaryCrops]));
+        const nextTotalHa = Number((farmer.totalFarmSizeHectares + farmPayload.sizeHectares).toFixed(2));
+        return {
+          ...farmer,
+          primaryCrops: mergedCrops,
+          totalFarmSizeHectares: nextTotalHa,
+          farms: [...farmer.farms, newFarm],
+        };
+      })
+    );
+
+    if (targetFarmer.linkedCoopMemberId) {
+      setCoopMembers((prev) =>
+        prev.map((m) =>
+          m.id === targetFarmer.linkedCoopMemberId
+            ? { ...m, farmsCount: (m.farmsCount || 1) + 1 }
+            : m
+        )
+      );
+    }
+
+    addAuditLog(
+      farmPayload.submittedByFarmer ? targetFarmer.fullName : 'Registry Enrollment Officer',
+      farmPayload.submittedByFarmer ? 'farmer' : 'gov_admin',
+      'ADD_FARM_HOLDING',
+      `Added farm "${newFarm.name}" (${newFarm.sizeHectares} Ha in ${newFarm.lga}, ${newFarm.state}${
+        newFarm.coordinatesLabel ? ` · GPS ${newFarm.coordinatesLabel}` : ''
+      }) pending verification.`
+    );
+    return newFarm;
+  };
+
+  const updateFarmCoordinates: AppContextType['updateFarmCoordinates'] = (
+    farmerId,
+    farmId,
+    coordinatesLabel
+  ) => {
+    const cleanCoords = coordinatesLabel.trim();
+    if (!cleanCoords) return;
+    const targetFarmer = registryFarmers.find((f) => f.id === farmerId);
+    const targetFarm = targetFarmer?.farms.find((fm) => fm.id === farmId);
+
+    setRegistryFarmers((prev) =>
+      prev.map((farmer) => {
+        if (farmer.id !== farmerId) return farmer;
+        return {
+          ...farmer,
+          farms: farmer.farms.map((farm) =>
+            farm.id === farmId ? { ...farm, coordinatesLabel: cleanCoords } : farm
+          ),
+        };
+      })
+    );
+
+    if (targetFarmer && targetFarm) {
+      addAuditLog(
+        targetFarmer.fullName,
+        'farmer',
+        'UPDATE_FARM_COORDINATES',
+        `Submitted geo-coordinates (${cleanCoords}) for ${targetFarm.name} (${targetFarm.farmCode}) for regulator review.`
+      );
+    }
+  };
+
+  const updateSingleFarmVerification: AppContextType['updateSingleFarmVerification'] = (
+    farmerId,
+    farmId,
+    status,
+    verifierName = 'Federal & State ADP Regulator'
+  ) => {
+    const today = new Date().toISOString().split('T')[0];
+    const nextDate = status === 'Unverified' ? null : today;
+    const targetFarmer = registryFarmers.find((f) => f.id === farmerId);
+    const targetFarm = targetFarmer?.farms.find((fm) => fm.id === farmId);
+
+    setRegistryFarmers((prev) =>
+      prev.map((farmer) => {
+        if (farmer.id !== farmerId) return farmer;
+        return {
+          ...farmer,
+          farms: farmer.farms.map((farm) =>
+            farm.id === farmId
+              ? { ...farm, verificationStatus: status, lastVerifiedDate: nextDate }
+              : farm
+          ),
+        };
+      })
+    );
+
+    if (targetFarmer && targetFarm) {
+      addAuditLog(
+        verifierName,
+        'gov_admin',
+        'FARM_VERIFICATION_UPDATED',
+        `Set parcel "${targetFarm.name}" (${targetFarm.farmCode}) belonging to ${targetFarmer.fullName} to ${status}.`
+      );
+    }
+  };
+
+  const addPlotToFarm: AppContextType['addPlotToFarm'] = (farmerId, farmId, plotPayload) => {
+    const targetFarmer = registryFarmers.find((f) => f.id === farmerId);
+    const targetFarm = targetFarmer?.farms.find((fm) => fm.id === farmId);
+    if (!targetFarmer || !targetFarm) {
+      return { ok: false, error: 'Target farm holding could not be located.' };
+    }
+
+    const allocatedHa = (targetFarm.plots || []).reduce((sum, p) => sum + p.areaHectares, 0);
+    const remainingHa = Number((targetFarm.sizeHectares - allocatedHa).toFixed(2));
+    if (plotPayload.areaHectares <= 0 || plotPayload.areaHectares > remainingHa + 0.001) {
+      return {
+        ok: false,
+        error: `Plot size exceeds unallocated farm boundary (${Math.max(0, remainingHa).toFixed(1)} Ha available).`,
+      };
+    }
+
+    const statePrefix = targetFarm.state.replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase() || 'NG';
+    const suffix = Date.now().toString().slice(-3);
+    const nextLetter = String.fromCharCode(65 + (targetFarm.plots?.length || 0));
+    const newPlot: Plot = {
+      id: `rplot_${Date.now()}`,
+      plotCode: `PLT-${statePrefix}-${suffix}${nextLetter}`,
+      farmId,
+      name: plotPayload.name.trim(),
+      crop: plotPayload.crop,
+      variety: plotPayload.variety.trim() || 'Certified Variety',
+      areaHectares: Number(plotPayload.areaHectares.toFixed(2)),
+      growthStage: plotPayload.growthStage,
+      plantingDate: plotPayload.plantingDate,
+      soilType: plotPayload.soilType || targetFarm.soilProfile || 'Loamy Sand',
+    };
+
+    setRegistryFarmers((prev) =>
+      prev.map((farmer) => {
+        if (farmer.id !== farmerId) return farmer;
+        const nextFarmerCrops = Array.from(new Set([...farmer.primaryCrops, plotPayload.crop]));
+        return {
+          ...farmer,
+          primaryCrops: nextFarmerCrops,
+          farms: farmer.farms.map((farm) => {
+            if (farm.id !== farmId) return farm;
+            const nextFarmCrops = Array.from(new Set([...farm.primaryCrops, plotPayload.crop]));
+            return {
+              ...farm,
+              primaryCrops: nextFarmCrops,
+              plots: [...(farm.plots || []), newPlot],
+            };
+          }),
+        };
+      })
+    );
+
+    addAuditLog(
+      'State ADP Field Inspector',
+      'gov_admin',
+      'ADD_FARM_PLOT',
+      `Subdivided ${newPlot.areaHectares} Ha plot "${newPlot.name}" (${newPlot.crop}) on ${targetFarm.farmCode} for ${targetFarmer.fullName}`
+    );
+
+    return { ok: true };
+  };
+
+  const createSubsidyTranche: AppContextType['createSubsidyTranche'] = (payload) => {
+    const today = new Date().toISOString().split('T')[0];
+    const statePrefix = payload.state.replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase() || 'NG';
+    const suffix = Date.now().toString().slice(-3);
+    const newTranche: SubsidyTranche = {
+      ...payload,
+      id: `tr_${Date.now()}`,
+      trancheCode: `NAGS-${statePrefix}-2026-${suffix}`,
+      redeemedUnits: 0,
+      status: 'Active',
+      lastUpdated: today,
+    };
+    setSubsidyTranches((prev) => [newTranche, ...prev]);
+    addAuditLog(
+      'Federal Subsidy Directorate',
+      'gov_admin',
+      'CREATE_SUBSIDY_TRANCHE',
+      `Opened tranche ${newTranche.trancheCode}: ${newTranche.allocatedUnits.toLocaleString()} ${newTranche.unit}s of ${newTranche.inputItem} in ${newTranche.state}`
+    );
+    return newTranche;
+  };
+
+  const issueFarmerVoucher: AppContextType['issueFarmerVoucher'] = (
+    farmerId,
+    trancheId,
+    requestedUnits
+  ) => {
+    const today = new Date().toISOString().split('T')[0];
+    const farmer = registryFarmers.find((f) => f.id === farmerId);
+    const tranche = subsidyTranches.find((t) => t.id === trancheId);
+
+    if (!farmer || !tranche) {
+      throw new Error('Selected farmer or subsidy tranche was not found.');
+    }
+
+    const eligibility = evaluateVoucherEligibility(farmer, tranche);
+    const primaryFarm = farmer.farms[0];
+    const statePrefix = farmer.state.replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase() || 'NG';
+    const suffix = Date.now().toString().slice(-5);
+
+    if (!eligibility.eligible) {
+      const blockedRecord: FarmerVoucherRecord = {
+        id: `fv_${Date.now()}`,
+        voucherCode: `BLK-${statePrefix}-${suffix}`,
+        trancheId: tranche.id,
+        trancheCode: tranche.trancheCode,
+        inputItem: tranche.inputItem,
+        unit: tranche.unit,
+        farmerId: farmer.id,
+        farmerCode: farmer.farmerCode,
+        farmerName: farmer.fullName,
+        nin: farmer.nin,
+        state: farmer.state,
+        lga: farmer.lga,
+        farmId: primaryFarm?.id || 'unmapped',
+        farmName: primaryFarm?.name || 'Unmapped Holding',
+        totalHectares: farmer.totalFarmSizeHectares,
+        verificationStatusSnapshot: farmer.verificationStatus,
+        allocatedUnits: 0,
+        subsidizedCostNaira: 0,
+        agroDealerName: tranche.agroDealerName,
+        status: 'Blocked',
+        policyNote: eligibility.policyReason,
+        issuedDate: today,
+        redeemedDate: null,
+      };
+      setFarmerVouchers((prev) => [blockedRecord, ...prev]);
+      addAuditLog(
+        'Registry Subsidy Gate',
+        'gov_admin',
+        'VOUCHER_BLOCKED_UNVERIFIED',
+        `Blocked voucher claim for ${farmer.fullName} (${farmer.farmerCode}) on ${tranche.trancheCode} — Unverified status`
+      );
+      return {
+        ok: false,
+        record: blockedRecord,
+        message: eligibility.policyReason,
+      };
+    }
+
+    const availableTrancheUnits = Math.max(0, tranche.allocatedUnits - tranche.redeemedUnits);
+    const boundedUnits = Math.max(
+      1,
+      Math.min(requestedUnits ?? eligibility.maxUnits, eligibility.maxUnits, Math.max(1, availableTrancheUnits))
+    );
+
+    const issuedRecord: FarmerVoucherRecord = {
+      id: `fv_${Date.now()}`,
+      voucherCode: `VCH-${statePrefix}-${suffix}`,
+      trancheId: tranche.id,
+      trancheCode: tranche.trancheCode,
+      inputItem: tranche.inputItem,
+      unit: tranche.unit,
+      farmerId: farmer.id,
+      farmerCode: farmer.farmerCode,
+      farmerName: farmer.fullName,
+      nin: farmer.nin,
+      state: farmer.state,
+      lga: farmer.lga,
+      farmId: primaryFarm?.id || 'farm_primary',
+      farmName: primaryFarm?.name || 'Primary Farm Holding',
+      totalHectares: farmer.totalFarmSizeHectares,
+      verificationStatusSnapshot: farmer.verificationStatus,
+      allocatedUnits: boundedUnits,
+      subsidizedCostNaira: boundedUnits * tranche.subsidizedPriceNaira,
+      agroDealerName: tranche.agroDealerName,
+      status: 'Issued',
+      policyNote: eligibility.policyReason,
+      issuedDate: today,
+      redeemedDate: null,
+    };
+
+    setFarmerVouchers((prev) => [issuedRecord, ...prev]);
+    addAuditLog(
+      'Federal Subsidy Desk',
+      'gov_admin',
+      'ISSUE_SUBSIDY_VOUCHER',
+      `Issued ${issuedRecord.voucherCode} (${boundedUnits} ${tranche.unit}s of ${tranche.inputItem}) to ${farmer.fullName} [${farmer.verificationStatus}]`
+    );
+
+    return {
+      ok: true,
+      record: issuedRecord,
+      message: `Issued ${boundedUnits} ${tranche.unit}s under ${eligibility.tier}.`,
+    };
+  };
+
+  const redeemFarmerVoucher = (voucherId: string) => {
+    const today = new Date().toISOString().split('T')[0];
+    const target = farmerVouchers.find((v) => v.id === voucherId);
+    if (!target || target.status !== 'Issued') return;
+
+    setFarmerVouchers((prev) =>
+      prev.map((v) =>
+        v.id === voucherId ? { ...v, status: 'Redeemed', redeemedDate: today } : v
+      )
+    );
+
+    setSubsidyTranches((prev) =>
+      prev.map((tr) => {
+        if (tr.id !== target.trancheId) return tr;
+        const nextRedeemed = Math.min(tr.allocatedUnits, tr.redeemedUnits + target.allocatedUnits);
+        return {
+          ...tr,
+          redeemedUnits: nextRedeemed,
+          status: nextRedeemed >= tr.allocatedUnits ? 'Completed' : tr.status,
+          lastUpdated: today,
+        };
+      })
+    );
+
+    addAuditLog(
+      'Biometric Agro-Dealer POS',
+      'institutional_admin',
+      'REDEEM_SUBSIDY_VOUCHER',
+      `Redeemed ${target.voucherCode} (${target.allocatedUnits} ${target.unit}s) for ${target.farmerName}`
+    );
+  };
+
+  const bookSolarColdRoom: AppContextType['bookSolarColdRoom'] = (payload) => {
+    const facility = coldFacilities.find((f) => f.id === payload.facilityId);
+    const chamber = facility?.chambers.find((c) => c.id === payload.chamberId);
+    if (!facility || !chamber) {
+      return { ok: false, error: 'Selected cold facility or chamber could not be found.' };
+    }
+    const freeCrates = chamber.capacityCrates - chamber.occupiedCrates;
+    if (payload.crateCount <= 0 || payload.crateCount > freeCrates) {
+      return {
+        ok: false,
+        error: `Requested ${payload.crateCount} crates exceeds remaining space (${Math.max(0, freeCrates)} crates available in ${chamber.name}).`,
+      };
+    }
+
+    const profile = getCropColdProfile(payload.crop);
+    const unitWeightKg = profile?.unitWeightKg ?? 25;
+    const weightMT = Number(((payload.crateCount * unitWeightKg) / 1000).toFixed(2));
+    const newBooking: ColdStorageBooking = {
+      id: `cbk_${Date.now().toString().slice(-5)}`,
+      bookingCode: `CLD-POD-${Math.floor(1000 + Math.random() * 8999)}`,
+      farmerId: payload.farmerId,
+      farmerName: payload.farmerName,
+      originFarmName: payload.originFarmName,
+      facilityId: facility.id,
+      facilityName: facility.name,
+      facilityScale: facility.scale,
+      chamberId: chamber.id,
+      chamberName: chamber.name,
+      crop: payload.crop,
+      crateCount: payload.crateCount,
+      weightMT,
+      unitLabel: profile?.unitLabel || '25kg Crate',
+      targetTempRange: `${chamber.targetMinTempC}–${chamber.targetMaxTempC}°C`,
+      currentTempC: chamber.currentTempC,
+      dailyRateNaira: facility.dailyRatePerCrateNaira,
+      plannedDays: Math.max(1, payload.plannedDays),
+      storedDate: new Date().toISOString().split('T')[0],
+      ambientHoursLeft: profile?.ambientShelfLifeHours ?? 36,
+      chilledDaysRemaining: profile?.coldRoomShelfLifeDays ?? 14,
+      status: 'stored',
+    };
+
+    setColdFacilities((prev) =>
+      prev.map((f) =>
+        f.id === facility.id
+          ? {
+              ...f,
+              occupiedCrates: f.occupiedCrates + payload.crateCount,
+              chambers: f.chambers.map((c) =>
+                c.id === chamber.id
+                  ? { ...c, occupiedCrates: c.occupiedCrates + payload.crateCount }
+                  : c
+              ),
+            }
+          : f
+      )
+    );
+    setColdBookings((prev) => [newBooking, ...prev]);
+
+    addAuditLog(
+      payload.farmerName,
+      'farmer',
+      'BOOK_SOLAR_COLD_ROOM',
+      `Reserved ${payload.crateCount} crates (${weightMT} MT ${payload.crop}) at ${facility.name} (${newBooking.bookingCode})`
+    );
+    return { ok: true, booking: newBooking };
+  };
+
+  const consolidateColdWarehouseIntake: AppContextType['consolidateColdWarehouseIntake'] = (payload) => {
+    const warehouse = coldFacilities.find((f) => f.id === payload.warehouseId && f.scale === 'large_warehouse');
+    const chamber = warehouse?.chambers.find((c) => c.id === payload.chamberId);
+    if (!warehouse || !chamber) {
+      return { ok: false, error: 'Target Cold Storage Warehouse or chamber was not found.' };
+    }
+    const freeCrates = chamber.capacityCrates - chamber.occupiedCrates;
+    if (payload.crateCount <= 0 || payload.crateCount > freeCrates) {
+      return {
+        ok: false,
+        error: `Requested ${payload.crateCount} crates exceeds chamber pallet capacity (${Math.max(0, freeCrates)} free).`,
+      };
+    }
+
+    const profile = getCropColdProfile(payload.crop);
+    const statePrefix = warehouse.state.replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase() || 'NG';
+    const coldEwrNumber = `CEWR-${statePrefix}-2026-${Math.floor(1000 + Math.random() * 8999)}`;
+    const unitWeightKg = profile?.unitWeightKg ?? 25;
+    const netWeightKg = Math.round(payload.weightMT * 1000);
+    const grossWeightKg = Math.round(netWeightKg + payload.crateCount * 1.5);
+    const tareWeightKg = grossWeightKg - netWeightKg;
+
+    const coldBasePricesPerKg: Record<string, number> = {
+      'Fresh Roma Tomatoes': 620,
+      'Bell Peppers & Chili': 880,
+      'Fresh Okra': 540,
+      'Leafy Greens (Ugu / Efo)': 490,
+      'Sweet Mango & Citrus': 510,
+      'Fresh Catfish / Tilapia': 2400,
+    };
+    const pricePerKg = coldBasePricesPerKg[payload.crop] || 600;
+    const totalValuationNaira = netWeightKg * pricePerKg;
+    const coldStorageFeeNaira = payload.crateCount * warehouse.dailyRatePerCrateNaira * Math.max(1, payload.plannedDays);
+
+    const linkedPass = payload.deliveryPassId
+      ? farmerDeliveryPasses.find((p) => p.id === payload.deliveryPassId)
+      : undefined;
+    const linkedBooking = payload.bookingId
+      ? coldBookings.find((b) => b.id === payload.bookingId)
+      : undefined;
+    const freightFeeDeductedNaira = linkedPass?.estimatedFreightFeeNaira ?? 0;
+    const netPayableToFarmerNaira = Math.max(0, totalValuationNaira - coldStorageFeeNaira - freightFeeDeductedNaira);
+
+    const intake = logWarehouseIntake({
+      farmerId: payload.farmerId,
+      farmerName: payload.farmerName,
+      clusterName: `${warehouse.lga} Cold Aggregation Zone`,
+      crop: payload.crop,
+      bagCount: payload.crateCount,
+      bagSizeKg: unitWeightKg,
+      grossWeightKg,
+      tareWeightKg,
+      netWeightKg,
+      netWeightMT: Number(payload.weightMT.toFixed(2)),
+      moistureContent: chamber.humidityPercent,
+      foreignMatterPercent: 0.4,
+      qualityGrade: 'Grade A (Export/Industrial)',
+      storageBin: `${chamber.name} (${chamber.currentTempC}°C)`,
+      warehouseLocation: warehouse.name,
+      intakeOfficer: 'Cold-Chain QA & Weighbridge Officer',
+      pricePerKgCalculated: pricePerKg,
+      totalValuationNaira,
+      harvestDeductionNaira: 0,
+      freightFeeDeductedNaira,
+      netPayableToFarmerNaira,
+      deliveryPassId: linkedPass?.id,
+      passCode: linkedPass?.passCode,
+      originFarmName: payload.originFarmName,
+      originCoordinates: linkedPass?.originCoordinates,
+      transporterId: linkedPass?.transporterId,
+      transporterName: linkedPass?.transporterName,
+      vehiclePlateNumber: linkedPass?.vehiclePlateNumber,
+      isColdStorage: true,
+      storageTempC: chamber.currentTempC,
+      coldStorageDays: Math.max(1, payload.plannedDays),
+      coldStorageFeeNaira,
+      shelfLifeExtendedDays: profile?.coldRoomShelfLifeDays ?? 16,
+      status: 'verified_in_silo',
+    });
+
+    // Update warehouse capacity (and free originating solar pod crates if consolidating from a solar pod booking)
+    setColdFacilities((prev) =>
+      prev.map((f) => {
+        if (f.id === warehouse.id) {
+          return {
+            ...f,
+            occupiedCrates: f.occupiedCrates + payload.crateCount,
+            chambers: f.chambers.map((c) =>
+              c.id === chamber.id
+                ? { ...c, occupiedCrates: c.occupiedCrates + payload.crateCount }
+                : c
+            ),
+          };
+        }
+        if (linkedBooking && linkedBooking.facilityScale === 'solar_pod' && f.id === linkedBooking.facilityId) {
+          return {
+            ...f,
+            occupiedCrates: Math.max(0, f.occupiedCrates - linkedBooking.crateCount),
+            chambers: f.chambers.map((c) =>
+              c.id === linkedBooking.chamberId
+                ? { ...c, occupiedCrates: Math.max(0, c.occupiedCrates - linkedBooking.crateCount) }
+                : c
+            ),
+          };
+        }
+        return f;
+      })
+    );
+
+    if (linkedBooking) {
+      setColdBookings((prev) =>
+        prev.map((b) =>
+          b.id === linkedBooking.id
+            ? {
+                ...b,
+                facilityId: warehouse.id,
+                facilityName: warehouse.name,
+                facilityScale: 'large_warehouse',
+                chamberId: chamber.id,
+                chamberName: chamber.name,
+                targetTempRange: `${chamber.targetMinTempC}–${chamber.targetMaxTempC}°C`,
+                currentTempC: chamber.currentTempC,
+                status: 'consolidated',
+                coldEwrNumber,
+              }
+            : b
+        )
+      );
+    } else {
+      const consolidatedBooking: ColdStorageBooking = {
+        id: `cbk_${Date.now().toString().slice(-5)}`,
+        bookingCode: `CLD-WH-${Math.floor(1000 + Math.random() * 8999)}`,
+        farmerId: payload.farmerId,
+        farmerName: payload.farmerName,
+        originFarmName: payload.originFarmName,
+        facilityId: warehouse.id,
+        facilityName: warehouse.name,
+        facilityScale: 'large_warehouse',
+        chamberId: chamber.id,
+        chamberName: chamber.name,
+        crop: payload.crop,
+        crateCount: payload.crateCount,
+        weightMT: Number(payload.weightMT.toFixed(2)),
+        unitLabel: profile?.unitLabel || '25kg Crate',
+        targetTempRange: `${chamber.targetMinTempC}–${chamber.targetMaxTempC}°C`,
+        currentTempC: chamber.currentTempC,
+        dailyRateNaira: warehouse.dailyRatePerCrateNaira,
+        plannedDays: Math.max(1, payload.plannedDays),
+        storedDate: new Date().toISOString().split('T')[0],
+        ambientHoursLeft: 0,
+        chilledDaysRemaining: profile?.coldRoomShelfLifeDays ?? 16,
+        status: 'consolidated',
+        linkedPassCode: linkedPass?.passCode,
+        coldEwrNumber,
+      };
+      setColdBookings((prev) => [consolidatedBooking, ...prev]);
+    }
+
+    addAuditLog(
+      warehouse.operatorName,
+      'cooperative',
+      'ISSUE_COLD_EWR',
+      `Consolidated ${payload.crateCount} crates (${payload.weightMT} MT ${payload.crop}) into ${warehouse.name}; issued ${coldEwrNumber}`
+    );
+
+    return { ok: true, intake, coldEwrNumber };
+  };
+
+  const bookColdVanFromStorage: AppContextType['bookColdVanFromStorage'] = (
+    bookingId,
+    destinationWarehouse,
+    transporterId
+  ) => {
+    const booking = coldBookings.find((b) => b.id === bookingId);
+    if (!booking) {
+      return { ok: false, error: 'Cold storage batch could not be located.' };
+    }
+    const sourceFacility = coldFacilities.find((f) => f.id === booking.facilityId);
+    const reeferFleet = VERIFIED_TRANSPORTERS.filter((t) => t.isRefrigerated);
+    const selectedReefer =
+      reeferFleet.find((t) => t.id === transporterId) ||
+      reeferFleet.find((t) => t.maxCapacityMT >= booking.weightMT) ||
+      reeferFleet[0];
+
+    const originState = sourceFacility?.state || 'Kano';
+    const estimatedFreight = estimateHaulageFreight(
+      originState,
+      destinationWarehouse,
+      booking.weightMT,
+      selectedReefer
+    );
+
+    const createdPass = createDeliveryPass({
+      farmerId: booking.farmerId,
+      farmerName: booking.farmerName,
+      cooperativeName: sourceFacility?.operatorName || 'Cold-Chain Cluster Cooperative',
+      originFarmName: `${booking.facilityName} (${booking.bookingCode})`,
+      originState,
+      originLga: sourceFacility?.lga || 'Central',
+      originCoordinates: sourceFacility?.coordinatesLabel,
+      warehouseLocation: destinationWarehouse,
+      crop: booking.crop,
+      estimatedBags: booking.crateCount,
+      estimatedWeightMT: booking.weightMT,
+      unitLabel: booking.unitLabel,
+      deliveryDate: new Date(Date.now() + 86400000).toISOString().split('T')[0],
+      assignmentMode: selectedReefer ? 'verified_fleet' : 'open_pool',
+      transporterId: selectedReefer?.id,
+      transporterName: selectedReefer?.companyName || 'Open Cold-Van Pool',
+      transporterPhone: selectedReefer?.phone,
+      vehicleType: selectedReefer?.vehicleType,
+      vehicleCapacityMT: selectedReefer?.maxCapacityMT,
+      vehiclePlateNumber: selectedReefer?.licensePlate,
+      estimatedFreightFeeNaira: estimatedFreight,
+      requiresColdChain: true,
+      targetTempRange: booking.targetTempRange,
+      cargoTempC: booking.currentTempC,
+      coldBookingId: booking.id,
+    });
+
+    setColdBookings((prev) =>
+      prev.map((b) =>
+        b.id === booking.id
+          ? {
+              ...b,
+              status: 'dispatch_booked',
+              linkedPassCode: createdPass.passCode,
+            }
+          : b
+      )
+    );
+
+    addAuditLog(
+      booking.farmerName,
+      'farmer',
+      'DISPATCH_COLD_VAN',
+      `Booked Cold Van (${selectedReefer?.licensePlate || 'Pool'}) pass ${createdPass.passCode} for ${booking.bookingCode} → ${destinationWarehouse}`
+    );
+
+    return { ok: true, pass: createdPass };
+  };
+
+  const toggleFacilitySensorAlert: AppContextType['toggleFacilitySensorAlert'] = (
+    facilityId,
+    simulateBreach
+  ) => {
+    const facility = coldFacilities.find((f) => f.id === facilityId);
+    if (!facility) return;
+
+    const triggerBreach =
+      simulateBreach !== undefined ? simulateBreach : facility.sensorStatus === 'nominal';
+
+    const updatedChambers = facility.chambers.map((c, idx) => {
+      if (triggerBreach) {
+        const spikedTemp = idx === 0 ? Number((c.targetMaxTempC + 4.8).toFixed(1)) : Number((c.targetMaxTempC + 1.6).toFixed(1));
+        return { ...c, currentTempC: spikedTemp };
+      }
+      const nominalMid = Number(((c.targetMinTempC + c.targetMaxTempC) / 2).toFixed(1));
+      return { ...c, currentTempC: nominalMid };
+    });
+
+    setColdFacilities((prev) =>
+      prev.map((f) =>
+        f.id === facilityId
+          ? {
+              ...f,
+              sensorStatus: triggerBreach ? 'breach' : 'nominal',
+              alertNote: triggerBreach
+                ? `Thermal excursion: ${updatedChambers[0].name} at ${updatedChambers[0].currentTempC}°C (above ${updatedChambers[0].targetMaxTempC}°C threshold). Backup compressor engaged.`
+                : undefined,
+              chambers: updatedChambers,
+            }
+          : f
+      )
+    );
+
+    setColdBookings((prev) =>
+      prev.map((b) => {
+        if (b.facilityId !== facilityId) return b;
+        const ch = updatedChambers.find((c) => c.id === b.chamberId);
+        return ch ? { ...b, currentTempC: ch.currentTempC } : b;
+      })
+    );
+
+    addAuditLog(
+      facility.operatorName,
+      'cooperative',
+      'COLD_SENSOR_UPDATE',
+      triggerBreach
+        ? `Thermal threshold breach triggered at ${facility.name} (${updatedChambers[0].currentTempC}°C)`
+        : `Restored nominal cooling at ${facility.name}`
+    );
+  };
+
+  const resetDemoData = () => {
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.removeItem(DEMO_STORAGE_KEY);
+      }
+    } catch (e) {}
+    setRegistryFarmers(INITIAL_REGISTRY_FARMERS);
+    setActiveDemoFarmerId('frm_000');
+    setSubsidyTranches(INITIAL_SUBSIDY_TRANCHES);
+    setFarmerVouchers(INITIAL_FARMER_VOUCHERS);
+    setCoopMembers(INITIAL_COOP_MEMBERS);
+    setFarmPlots(INITIAL_FARM_PLOTS);
+    setFarmerDeliveryPasses(INITIAL_DELIVERY_PASSES);
+    setWarehouseIntakes(INITIAL_WAREHOUSE_INTAKES);
+    setColdFacilities(INITIAL_COLD_FACILITIES);
+    setColdBookings(INITIAL_COLD_BOOKINGS);
+    setAuditLogs([
+      {
+        id: `log_${Date.now().toString().slice(-4)}`,
+        actorName: 'Demo System Controller',
+        actorRole: 'super_admin',
+        action: 'RESET_DEMO_DATA',
+        details: 'Restored National Registry, Subsidy Tranches, Cold-Chain Nodes, and Cooperative baselines.',
+        timestamp: new Date().toISOString(),
+        ipAddress: '102.89.44.12',
+      },
+      ...INITIAL_AUDIT_LOGS,
+    ]);
+  };
+
   const toggleLowBandwidthMode = () => {
     setLowBandwidthMode((prev) => !prev);
   };
@@ -257,8 +1915,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     { id: 'eg_3', title: 'Soil Conditioning & Organic Fertilizer Blending', category: 'Soil Health', readTime: '6 min' }
   ];
 
-  const walletBalance = 4500000;
-
   return (
     <AppContext.Provider
       value={{
@@ -273,6 +1929,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         walletTransactions: transactions,
         walletBalance,
         addTransaction,
+        withdrawFromWallet,
         loans,
         applyForLoan,
         applyLoan: applyForLoan,
@@ -299,6 +1956,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveView,
         selectedStateFilter,
         setSelectedStateFilter,
+        coopMembers,
+        addCoopMember,
+        updateCoopMember,
+        warehouseIntakes,
+        logWarehouseIntake,
+        bulkInputCampaigns,
+        createBulkInputCampaign,
+        joinBulkInputCampaign,
+        markBulkInputDistributed,
+        offtakerContracts,
+        updateContractProgress,
+        memberLoans,
+        recordLoanRepayment,
+        farmPlots,
+        addFarmPlot,
+        updateFarmPlotStage,
+        farmerDeliveryPasses,
+        verifiedTransporters: VERIFIED_TRANSPORTERS,
+        createDeliveryPass,
+        claimDeliveryPass,
+        advanceDeliveryPassStage,
+        orderBulkInputForFarmer,
+        registryFarmers,
+        activeDemoFarmerId,
+        setActiveDemoFarmerId,
+        updateFarmerVerification,
+        registerFarmerWithFarm,
+        addFarmToFarmer,
+        updateFarmCoordinates,
+        updateSingleFarmVerification,
+        addPlotToFarm,
+        subsidyTranches,
+        farmerVouchers,
+        createSubsidyTranche,
+        issueFarmerVoucher,
+        redeemFarmerVoucher,
+        coldFacilities,
+        coldBookings,
+        bookSolarColdRoom,
+        consolidateColdWarehouseIntake,
+        bookColdVanFromStorage,
+        toggleFacilitySensorAlert,
+        resetDemoData,
       }}
     >
       {children}

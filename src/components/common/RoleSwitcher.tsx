@@ -1,5 +1,6 @@
 import React from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { useApp } from '../../context/AppContext';
 import { UserRole } from '../../types';
 
 export const ROLE_LABELS: Record<UserRole, { title: string; subtitle: string; icon: string }> = {
@@ -8,13 +9,14 @@ export const ROLE_LABELS: Record<UserRole, { title: string; subtitle: string; ic
   buyer: { title: 'Buyer / Processor', subtitle: 'Enterprise & Off-taker', icon: 'storefront' },
   supplier: { title: 'Input Supplier', subtitle: 'Seeds, Fertilizer & Tools', icon: 'water_drop' },
   transporter: { title: 'Transporter', subtitle: 'Haulage & Fleet Logistics', icon: 'local_shipping' },
-  institutional_admin: { title: 'Institutional Admin', subtitle: 'State Ag Development (ADP)', icon: 'domain' },
+  institutional_admin: { title: 'Institutional Admin', subtitle: 'Federal Programme & State ADP', icon: 'domain' },
   gov_admin: { title: 'Gov Regulator Admin', subtitle: 'Federal Ministry Directorate', icon: 'policy' },
   super_admin: { title: 'Super Admin', subtitle: 'System & Developer Portal', icon: 'admin_panel_settings' },
 };
 
 export const RoleSwitcher: React.FC = () => {
   const { role, setRole } = useAuth();
+  const { setActiveView } = useApp();
   const [isOpen, setIsOpen] = React.useState(false);
 
   return (
@@ -48,6 +50,7 @@ export const RoleSwitcher: React.FC = () => {
                   key={r}
                   onClick={() => {
                     setRole(r);
+                    setActiveView('dashboard');
                     setIsOpen(false);
                   }}
                   className={`w-full text-left p-2 rounded-lg flex items-center gap-3 transition-colors ${

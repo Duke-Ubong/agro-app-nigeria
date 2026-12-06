@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Order } from '../../types';
+import { getCropColdProfile } from '../../data/coldChainData';
 import satelliteMapImg from '../../assets/images/nigeria_satellite_map_1792237735975.jpg';
 
 interface SatelliteOrderTrackerProps {
@@ -26,8 +27,16 @@ export const SatelliteOrderTracker: React.FC<SatelliteOrderTrackerProps> = ({
   onClose,
   isInline = false,
 }) => {
+  const coldProfile = getCropColdProfile(order.cropTitle);
+  const isPerishable = Boolean(order.isPerishable || coldProfile);
+  const targetMinC = order.targetTempMinC ?? coldProfile?.optimalTempMinC ?? 10;
+  const targetMaxC = order.targetTempMaxC ?? coldProfile?.optimalTempMaxC ?? 13;
+  const nominalMidTempC = Number(((targetMinC + targetMaxC) / 2).toFixed(1));
+
   // Map visualization layer: 'satellite' | 'hybrid' | 'thermal'
-  const [viewMode, setViewMode] = useState<'satellite' | 'hybrid' | 'thermal'>('satellite');
+  const [viewMode, setViewMode] = useState<'satellite' | 'hybrid' | 'thermal'>(
+    isPerishable ? 'thermal' : 'satellite'
+  );
   
   // Simulation playback state
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
@@ -37,11 +46,14 @@ export const SatelliteOrderTracker: React.FC<SatelliteOrderTrackerProps> = ({
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [showDriverDetails, setShowDriverDetails] = useState<boolean>(false);
   const [pingAlert, setPingAlert] = useState<string | null>(null);
+  const [simulateExcursion, setSimulateExcursion] = useState<boolean>(false);
 
   // Dynamic telemetry metrics
   const [liveSpeed, setLiveSpeed] = useState<number>(64);
-  const [cargoTemp, setCargoTemp] = useState<number>(23.6);
-  const [moistureLevel, setMoistureLevel] = useState<number>(12.4);
+  const [cargoTemp, setCargoTemp] = useState<number>(isPerishable ? nominalMidTempC : 23.6);
+  const [moistureLevel, setMoistureLevel] = useState<number>(
+    isPerishable ? coldProfile?.optimalHumidityPercent ?? 88.0 : 12.4
+  );
 
   // Corridor waypoints for Nigerian agricultural transit
   const isKadunaLagos = order.originState.includes('Kaduna') || order.originState.includes('Kano');
@@ -182,17 +194,29 @@ export const SatelliteOrderTracker: React.FC<SatelliteOrderTrackerProps> = ({
         return Math.min(78, Math.max(52, Math.round(prev + change)));
       });
       setCargoTemp((prev) => {
+        if (isPerishable) {
+          const anchor = simulateExcursion ? targetMaxC + 4.5 : nominalMidTempC;
+          const nudge = (Math.random() - 0.5) * 0.25;
+          const next = anchor + nudge;
+          return parseFloat(next.toFixed(1));
+        }
         const change = (Math.random() - 0.5) * 0.1;
         return parseFloat((prev + change).toFixed(1));
       });
       setMoistureLevel((prev) => {
+        if (isPerishable) {
+          const rhAnchor = coldProfile?.optimalHumidityPercent ?? 88;
+          return parseFloat((rhAnchor + (Math.random() - 0.5) * 0.8).toFixed(1));
+        }
         const change = (Math.random() - 0.5) * 0.05;
         return parseFloat(Math.min(13.2, Math.max(11.8, prev + change)).toFixed(1));
       });
     }, 400);
 
     return () => clearInterval(interval);
-  }, [isPlaying, simSpeed]);
+  }, [isPlaying, simSpeed, isPerishable, simulateExcursion, targetMaxC, nominalMidTempC, coldProfile]);
+
+  const isTempBreached = isPerishable && (cargoTemp < targetMinC || cargoTemp > targetMaxC);
 
   const triggerPing = (message: string) => {
     setPingAlert(message);
@@ -488,23 +512,63 @@ export const SatelliteOrderTracker: React.FC<SatelliteOrderTrackerProps> = ({
           <div className="bg-[#021f14]/90 backdrop-blur-md p-2.5 rounded-xl border border-[#059669]/40 text-xs shadow-lg space-y-1">
             <div className="flex items-center justify-between gap-4 text-[11px] text-[#9ca3af]">
               <span>Haulage Speed:</span>
-              <span className="font-mono font-bold text-white text-xs">{liveSpeed} km/h</span>
+              <span className="font-mono font-bold text-white text-xs tabular-nums">{liveSpeed} km/h</span>
             </div>
             <div className="flex items-center justify-between gap-4 text-[11px] text-[#9ca3af]">
-              <span>Internal Cargo Temp:</span>
-              <span className="font-mono font-bold text-[#34d399]">{cargoTemp}°C (Safe)</span>
-            </div>
-            <div className="flex items-center justify-between gap-4 text-[11px] text-[#9ca3af]">
-              <span>Grain Moisture Sensor:</span>
-              <span className="font-mono font-bold text-[#f59e0b]">{moistureLevel}% (Grade A)</span>
-            </div>
-            <div className="flex items-center justify-between gap-4 text-[11px] text-[#9ca3af] pt-1 border-t border-white/10">
-              <span>Security Electronic Seal:</span>
-              <span className="font-bold text-[#10b981] flex items-center gap-1">
-                <span className="material-symbols-outlined text-[14px]">lock</span>
-                <span>VERIFIED SEALED</span>
+              <span>{isPerishable ? 'Reefer Box Temp:' : 'Internal Cargo Temp:'}</span>
+              <span
+                className={`font-mono font-bold tabular-nums ${
+                  isTempBreached ? 'text-[#f87171]' : 'text-[#34d399]'
+                }`}
+              >
+                {cargoTemp}°C {isPerishable ? `(${targetMinC}–${targetMaxC}°C)` : '(Safe)'}
               </span>
             </div>
+            <div className="flex items-center justify-between gap-4 text-[11px] text-[#9ca3af]">
+              <span>{isPerishable ? 'Chamber Humidity:' : 'Grain Moisture Sensor:'}</span>
+              <span className="font-mono font-bold text-[#f59e0b] tabular-nums">
+                {moistureLevel}% {isPerishable ? '(RH Optimal)' : '(Grade A)'}
+              </span>
+            </div>
+            {isPerishable && (
+              <div className="flex items-center justify-between gap-4 text-[11px] text-[#9ca3af]">
+                <span>Chilled Shelf Life:</span>
+                <span className="font-mono font-bold text-[#34d399] tabular-nums">
+                  {coldProfile?.coldRoomShelfLifeDays ?? 16}d vs {coldProfile?.ambientShelfLifeHours ?? 48}h ambient
+                </span>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-4 text-[11px] text-[#9ca3af] pt-1 border-t border-white/10">
+              <span>{isPerishable ? 'Cold Compliance:' : 'Security Electronic Seal:'}</span>
+              <span
+                className={`font-bold flex items-center gap-1 ${
+                  isTempBreached ? 'text-[#fbbf24]' : 'text-[#10b981]'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[14px]">
+                  {isTempBreached ? 'warning' : 'lock'}
+                </span>
+                <span>{isTempBreached ? 'EXCURSION ALERT' : 'VERIFIED SEALED'}</span>
+              </span>
+            </div>
+            {isPerishable && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !simulateExcursion;
+                  setSimulateExcursion(next);
+                  setCargoTemp(next ? Number((targetMaxC + 4.5).toFixed(1)) : nominalMidTempC);
+                  triggerPing(
+                    next
+                      ? `Thermal alert: Reefer risen above ${targetMaxC}°C — backup compressor boosted.`
+                      : `Reefer compressor restored inside ${targetMinC}–${targetMaxC}°C.`
+                  );
+                }}
+                className="w-full mt-1 py-1 px-2 rounded bg-[#032316] hover:bg-[#065f46] text-[10px] font-bold text-[#34d399] border border-[#059669]/50 transition-colors"
+              >
+                {simulateExcursion ? 'Restore Reefer Cooling' : 'Test Temp Excursion'}
+              </button>
+            )}
           </div>
         </div>
 

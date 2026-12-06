@@ -1,7 +1,65 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
-import { Order, Listing } from '../../types';
+import { Order, Farmer, Farm, VerificationStatus } from '../../types';
+import { evaluateVoucherEligibility } from '../../data/subsidyVoucherData';
+import { NIGERIA_REGISTRY_LOCATIONS } from '../../data/farmerRegistryData';
+
+const FARM_CROP_OPTIONS = [
+  'White Maize',
+  'Yellow Maize',
+  'Soybeans',
+  'Paddy Rice',
+  'Sorghum',
+  'Cassava',
+  'Cowpea',
+  'Tomatoes',
+  'White Yam',
+  'Irish Potato',
+];
+
+const TENURE_OPTIONS: Farm['tenureType'][] = [
+  'Customary Freehold',
+  'State Certificate of Occupancy',
+  'Cooperative Lease',
+  'Family Inheritance',
+];
+
+const IRRIGATION_OPTIONS: Farm['irrigationType'][] = [
+  'Rain-fed',
+  'Fadama Floodplain',
+  'Drip Irrigation',
+  'Solar Borehole',
+];
+
+function formatCoordinatePair(latStr: string, lngStr: string): string | undefined {
+  const lat = parseFloat(latStr);
+  const lng = parseFloat(lngStr);
+  if (Number.isNaN(lat) || Number.isNaN(lng)) return undefined;
+  const latDir = lat >= 0 ? 'N' : 'S';
+  const lngDir = lng >= 0 ? 'E' : 'W';
+  return `${Math.abs(lat).toFixed(4)}° ${latDir}, ${Math.abs(lng).toFixed(4)}° ${lngDir}`;
+}
+
+function parseCoordinatePair(label?: string): { lat: string; lng: string } {
+  if (!label) return { lat: '', lng: '' };
+  const matches = label.match(/-?\d+(\.\d+)?/g);
+  if (!matches || matches.length < 2) return { lat: '', lng: '' };
+  return { lat: matches[0], lng: matches[1] };
+}
+
+function maskNin(nin?: string): string {
+  const digits = (nin || '').replace(/\s+/g, '');
+  if (digits.length < 7) return digits || 'Not Provided';
+  return `${digits.slice(0, 3)}••••${digits.slice(-4)}`;
+}
+
+function getFarmerInitials(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'FA';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
 
 interface HarvestBatch {
   id: string;
@@ -82,18 +140,119 @@ export const FarmerDashboard: React.FC = () => {
     addListing,
     addTransaction,
     addAuditLog,
+    registryFarmers,
+    activeDemoFarmerId,
+    addFarmToFarmer,
+    updateFarmCoordinates,
+    farmerVouchers,
+    subsidyTranches,
   } = useApp();
 
-  const userWeather = weatherData.find((w) => w.state === user.state) || weatherData[0];
+  // Resolve active farmer from National Registry (falls back cleanly to user match or first farmer)
+  const activeFarmer: Farmer | undefined =
+    registryFarmers.find((f) => f.id === activeDemoFarmerId) ||
+    registryFarmers.find(
+      (f) =>
+        (user.nin && f.nin === user.nin) ||
+        f.fullName.toLowerCase() === user.name.toLowerCase()
+    ) ||
+    registryFarmers[0];
+
+  const displayName = activeFarmer?.fullName || user.name;
+  const displayNin = activeFarmer?.nin || user.nin || '12345678901';
+  const displayState = activeFarmer?.state || user.state.replace(/ State$/i, '') || 'Kaduna';
+  const displayLga = activeFarmer?.lga || user.lga || 'Zaria';
+  const displayTotalHa = activeFarmer ? activeFarmer.totalFarmSizeHectares : user.farmSizeHectares || 4.5;
+  const displayFarmCount = activeFarmer ? activeFarmer.farms.length : 1;
+  const displayCrops =
+    activeFarmer?.primaryCrops && activeFarmer.primaryCrops.length > 0
+      ? activeFarmer.primaryCrops
+      : user.cropTypes || ['Yellow Maize'];
+  const displayCoopName = activeFarmer?.cooperativeName || 'Zaria Agricultural Cooperative Society';
+  const verificationStatus: VerificationStatus =
+    activeFarmer?.verificationStatus ||
+    (user.verificationStatus === 'verified'
+      ? 'Verified'
+      : user.verificationStatus === 'pending'
+      ? 'Provisional'
+      : 'Unverified');
+
+  const resolvedPhotoUrl =
+    activeFarmer?.photoUrl ||
+    (activeFarmer?.id === 'frm_000' || activeFarmer?.nin === user.nin ? user.photoUrl : undefined);
+
+  const userWeather =
+    weatherData.find((w) => w.state.toLowerCase().includes(displayState.toLowerCase())) ||
+    weatherData[0];
+
+  // Live Registry-gated Subsidy Vouchers & Eligibility
+  const myActiveVouchers = activeFarmer
+    ? farmerVouchers.filter((v) => v.farmerId === activeFarmer.id && v.status !== 'Blocked')
+    : [];
+  const matchingTranche =
+    subsidyTranches.find((t) => t.state.toLowerCase() === displayState.toLowerCase()) ||
+    subsidyTranches[0];
+  const liveEligibility =
+    activeFarmer && matchingTranche
+      ? evaluateVoucherEligibility(activeFarmer, matchingTranche)
+      : null;
+  const totalVoucherUnits = myActiveVouchers.reduce((sum, v) => sum + v.allocatedUnits, 0);
+
+  // Derived farm & cross-state metrics
+  const farmerFarms = activeFarmer?.farms || [];
+  const distinctStates = Array.from(new Set(farmerFarms.map((f) => f.state)));
+  const distinctStateCount = distinctStates.length || 1;
+  const verifiedFarmsCount = farmerFarms.filter((f) => f.verificationStatus === 'Verified').length;
+  const pendingFarmsCount = farmerFarms.length - verifiedFarmsCount;
 
   // Dynamic farmer state
   const [batches, setBatches] = useState<HarvestBatch[]>(INITIAL_BATCHES);
   const [selectedBatchId, setSelectedBatchId] = useState<string>('batch_zm_1');
   const [activeStage, setActiveStage] = useState<number>(3);
+  const [activeOpsTab, setActiveOpsTab] = useState<'delivery' | 'market' | 'journey'>('delivery');
   const [showAudioSummary, setShowAudioSummary] = useState<boolean>(false);
   const [audioLang, setAudioLang] = useState<'Hausa' | 'English' | 'Yoruba' | 'Igbo'>('Hausa');
   const [withdrawSuccess, setWithdrawSuccess] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [showFullNin, setShowFullNin] = useState<boolean>(false);
+  const [photoFailedForId, setPhotoFailedForId] = useState<string | null>(null);
+  const [failedMediaIds, setFailedMediaIds] = useState<Record<string, boolean>>({});
+
+  // Add New Farm & Physical Geo-Coordinates Modal State
+  const [showAddFarmModal, setShowAddFarmModal] = useState<boolean>(false);
+  const [newFarmForm, setNewFarmForm] = useState<{
+    name: string;
+    state: string;
+    lga: string;
+    community: string;
+    sizeHectares: string;
+    primaryCrops: string[];
+    tenureType: Farm['tenureType'];
+    irrigationType: Farm['irrigationType'];
+    latitude: string;
+    longitude: string;
+  }>({
+    name: '',
+    state: 'FCT Abuja',
+    lga: NIGERIA_REGISTRY_LOCATIONS['FCT Abuja'][0],
+    community: '',
+    sizeHectares: '2.5',
+    primaryCrops: ['White Maize'],
+    tenureType: 'Cooperative Lease',
+    irrigationType: 'Rain-fed',
+    latitude: '',
+    longitude: '',
+  });
+  const [addFarmError, setAddFarmError] = useState<string | null>(null);
+  const [gpsLoading, setGpsLoading] = useState<boolean>(false);
+  const [gpsStatusMessage, setGpsStatusMessage] = useState<string | null>(null);
+
+  // Edit Existing Farm GPS Coordinates Modal State
+  const [editingGpsFarm, setEditingGpsFarm] = useState<Farm | null>(null);
+  const [editLat, setEditLat] = useState<string>('');
+  const [editLng, setEditLng] = useState<string>('');
+  const [editGpsLoading, setEditGpsLoading] = useState<boolean>(false);
+  const [editGpsNote, setEditGpsNote] = useState<string | null>(null);
 
   // Multi-step Quick-Sell Harvest Wizard State
   const [showQuickSellModal, setShowQuickSellModal] = useState<boolean>(false);
@@ -127,25 +286,43 @@ export const FarmerDashboard: React.FC = () => {
   const myOrders = orders.filter((o) => o.sellerId === user.id || o.sellerName === user.name);
   const activeOrder = myOrders.find((o) => o.status === 'in_transit') || myOrders[0];
 
+  const stage1Badge =
+    verificationStatus === 'Unverified'
+      ? 'Action Needed'
+      : myActiveVouchers.length > 0
+      ? myActiveVouchers[0].status
+      : 'Eligible';
+  const stage1Summary =
+    verificationStatus === 'Unverified'
+      ? 'Complete NIN & farm verification to unlock subsidized inputs'
+      : myActiveVouchers.length > 0
+      ? `${totalVoucherUnits} ${myActiveVouchers[0].unit}s (${myActiveVouchers[0].inputItem})`
+      : `Eligible for up to ${liveEligibility?.maxUnits || 0} ${matchingTranche?.unit || 'Bag'}s`;
+
   // Pipeline stages
   const valueChainStages = [
     {
       step: 1,
       title: '1. Inputs & Subsidies',
-      badge: 'Completed',
-      badgeColor: 'bg-[#c1ecd4] text-[#002114]',
-      summary: '6 Bags Subsidized NPK 20:10:10 Vouchers Claimed',
-      actionLabel: 'Order Inputs',
-      actionView: 'marketplace',
+      badge: stage1Badge,
+      badgeColor:
+        verificationStatus === 'Verified'
+          ? 'bg-[#c1ecd4] text-[#002114]'
+          : verificationStatus === 'Provisional'
+          ? 'bg-[#ffdeac] text-[#5c3700]'
+          : 'bg-[#ffdad6] text-[#93000a]',
+      summary: stage1Summary,
+      actionLabel: verificationStatus === 'Unverified' ? 'Complete Verification' : 'Manage Inputs',
+      actionView: verificationStatus === 'Unverified' ? 'verify_identity' : 'farmer_inputs',
     },
     {
       step: 2,
       title: '2. Cultivation & Field Care',
       badge: 'Optimal',
       badgeColor: 'bg-[#c1ecd4] text-[#002114]',
-      summary: `${user.farmSizeHectares || 4.5} Ha Under Management • Soil Moisture 58%`,
-      actionLabel: 'Field Weather',
-      actionView: 'advisory',
+      summary: `${displayTotalHa.toFixed(1)} Ha across ${displayFarmCount} ${displayFarmCount === 1 ? 'farm' : 'farms'} · Soil Moisture 58%`,
+      actionLabel: 'View Farm Records',
+      actionView: 'farm_records',
     },
     {
       step: 3,
@@ -161,7 +338,7 @@ export const FarmerDashboard: React.FC = () => {
       title: '4. Market Contract & Freight',
       badge: `${myOrders.length} Contracts`,
       badgeColor: 'bg-[#ffdeac] text-[#281900]',
-      summary: activeOrder ? `${activeOrder.quantity} MT En Route • Waybill #${activeOrder.trackingCode}` : 'Ready for offtake',
+      summary: activeOrder ? `${activeOrder.quantity} Bags En Route • Waybill #${activeOrder.trackingCode}` : 'Ready for offtake',
       actionLabel: 'Track Satellite GPS',
       actionView: 'orders',
     },
@@ -201,8 +378,8 @@ export const FarmerDashboard: React.FC = () => {
       ? 'Kano State'
       : 'Lagos State';
     const pickupLocation = pickupOption === 'coop_silo'
-      ? 'Zaria Farmers Co-op Silo Bay 4, Kaduna'
-      : `${user.lga || 'Zaria'} Farm Gate Depot, Kaduna`;
+      ? `${displayLga} Co-op Silo Bay 4, ${displayState}`
+      : `${displayLga} Farm Gate Depot, ${displayState}`;
     const issueDate = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
     setTimeout(() => {
@@ -215,7 +392,7 @@ export const FarmerDashboard: React.FC = () => {
         buyerId: 'usr_buyer_corp_1',
         buyerName: selectedBuyer,
         sellerId: user.id,
-        sellerName: user.name,
+        sellerName: displayName,
         transporterId: 'usr_transporter_1',
         quantity: sellQuantityBags,
         unit: `${currentBatch.bagWeightKg}kg bag`,
@@ -223,7 +400,7 @@ export const FarmerDashboard: React.FC = () => {
         totalPrice: totalAmount,
         status: 'in_transit',
         trackingCode: trackingCode,
-        originState: user.state || 'Kaduna State',
+        originState: `${displayState} State`,
         destinationState: destinationState,
         createdAt: new Date().toISOString(),
         estimatedDeliveryDate: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
@@ -240,12 +417,12 @@ export const FarmerDashboard: React.FC = () => {
         quantity: sellQuantityBags,
         availableQuantity: 0, // Immediately locked into contract
         minOrder: 5,
-        locationState: user.state || 'Kaduna State',
-        locationLga: user.lga || 'Zaria',
+        locationState: `${displayState} State`,
+        locationLga: displayLga,
         sellerId: user.id,
-        sellerName: user.name,
+        sellerName: displayName,
         sellerRole: user.role,
-        sellerVerified: true,
+        sellerVerified: verificationStatus === 'Verified',
         imageUrl: currentBatch.imageUrl,
         description: `Verified Grade-A produce. Moisture: ${currentBatch.moisturePercent}%. Storage: ${currentBatch.storageType}. Location: ${pickupLocation}`,
         moistureContent: `${currentBatch.moisturePercent}%`,
@@ -264,7 +441,7 @@ export const FarmerDashboard: React.FC = () => {
 
       // 4. Add Audit Log
       addAuditLog(
-        user.name,
+        displayName,
         'farmer',
         'BIND_OFFTAKE_CONTRACT',
         `Sold ${sellQuantityBags} bags of ${currentBatch.cropName} to ${selectedBuyer} for ₦${totalAmount.toLocaleString()} under CBN Escrow.`
@@ -312,76 +489,325 @@ export const FarmerDashboard: React.FC = () => {
     setTimeout(() => setWithdrawSuccess(false), 3000);
   };
 
+  const handleOpenAddFarmModal = () => {
+    setAddFarmError(null);
+    setGpsStatusMessage(null);
+    setNewFarmForm({
+      name: '',
+      state: 'FCT Abuja',
+      lga: NIGERIA_REGISTRY_LOCATIONS['FCT Abuja'][0],
+      community: '',
+      sizeHectares: '2.5',
+      primaryCrops: ['White Maize'],
+      tenureType: 'Cooperative Lease',
+      irrigationType: 'Rain-fed',
+      latitude: '',
+      longitude: '',
+    });
+    setShowAddFarmModal(true);
+  };
+
+  const handleCaptureBrowserGps = (target: 'new' | 'edit') => {
+    const setLoading = target === 'new' ? setGpsLoading : setEditGpsLoading;
+    const setNote = target === 'new' ? setGpsStatusMessage : setEditGpsNote;
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setNote('Device GPS unavailable in this browser. Enter Latitude and Longitude manually.');
+      return;
+    }
+
+    setLoading(true);
+    setNote('Requesting device GPS coordinates...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude.toFixed(4);
+        const lng = pos.coords.longitude.toFixed(4);
+        if (target === 'new') {
+          setNewFarmForm((prev) => ({ ...prev, latitude: lat, longitude: lng }));
+        } else {
+          setEditLat(lat);
+          setEditLng(lng);
+        }
+        setLoading(false);
+        setNote(`GPS fix captured (${lat}, ${lng}). Ready for regulator vetting.`);
+      },
+      () => {
+        setLoading(false);
+        setNote('Location permission declined or unavailable indoors. Enter Latitude & Longitude manually.');
+      },
+      { enableHighAccuracy: true, timeout: 6000 }
+    );
+  };
+
+  const handleToggleFarmCrop = (crop: string) => {
+    setNewFarmForm((prev) => {
+      const exists = prev.primaryCrops.includes(crop);
+      if (exists && prev.primaryCrops.length === 1) return prev;
+      return {
+        ...prev,
+        primaryCrops: exists
+          ? prev.primaryCrops.filter((c) => c !== crop)
+          : [...prev.primaryCrops, crop],
+      };
+    });
+  };
+
+  const handleSubmitNewFarm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeFarmer) return;
+    const size = parseFloat(newFarmForm.sizeHectares);
+    if (!newFarmForm.name.trim()) {
+      setAddFarmError('Please enter a farm holding name.');
+      return;
+    }
+    if (Number.isNaN(size) || size <= 0) {
+      setAddFarmError('Please enter a valid farm size in hectares (> 0).');
+      return;
+    }
+    if (newFarmForm.latitude.trim() || newFarmForm.longitude.trim()) {
+      const parsedCoords = formatCoordinatePair(newFarmForm.latitude, newFarmForm.longitude);
+      if (!parsedCoords) {
+        setAddFarmError('Please provide both valid numeric Latitude and Longitude values (or clear both).');
+        return;
+      }
+    }
+
+    const coordinatesLabel = formatCoordinatePair(newFarmForm.latitude, newFarmForm.longitude);
+    const created = addFarmToFarmer(activeFarmer.id, {
+      name: newFarmForm.name,
+      state: newFarmForm.state,
+      lga: newFarmForm.lga,
+      community: newFarmForm.community || `${newFarmForm.lga} Ward`,
+      sizeHectares: size,
+      primaryCrops: newFarmForm.primaryCrops,
+      tenureType: newFarmForm.tenureType,
+      irrigationType: newFarmForm.irrigationType,
+      coordinatesLabel,
+      submittedByFarmer: true,
+    });
+
+    setShowAddFarmModal(false);
+    if (created) {
+      setToastMessage(
+        `✓ Added "${created.name}" (${created.sizeHectares.toFixed(1)} Ha in ${created.state}) as Provisional — queued for regulator review.`
+      );
+      setTimeout(() => setToastMessage(null), 5000);
+    }
+  };
+
+  const handleOpenEditGps = (farm: Farm) => {
+    const parsed = parseCoordinatePair(farm.coordinatesLabel);
+    setEditLat(parsed.lat);
+    setEditLng(parsed.lng);
+    setEditGpsNote(null);
+    setEditingGpsFarm(farm);
+  };
+
+  const handleSaveEditedGps = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeFarmer || !editingGpsFarm) return;
+    const formatted = formatCoordinatePair(editLat, editLng);
+    if (!formatted) {
+      setEditGpsNote('Enter valid numeric Latitude and Longitude values (e.g. 9.0765 and 7.3986).');
+      return;
+    }
+    updateFarmCoordinates(activeFarmer.id, editingGpsFarm.id, formatted);
+    setToastMessage(`✓ Saved GPS coordinates (${formatted}) on ${editingGpsFarm.name} for regulator verification.`);
+    setTimeout(() => setToastMessage(null), 4500);
+    setEditingGpsFarm(null);
+  };
+
+  const statusBadgeConfig: Record<
+    VerificationStatus,
+    { label: string; icon: string; badgeClass: string; message: string; actionText: string | null }
+  > = {
+    Verified: {
+      label: 'Verified',
+      icon: 'verified',
+      badgeClass: 'bg-[#e7f5e8] text-[#012d1d] border-[#10b981]/50',
+      message: activeFarmer?.lastVerifiedDate
+        ? `Identity verified via NIN · Audited ${activeFarmer.lastVerifiedDate}`
+        : 'Identity verified via NIN',
+      actionText: null,
+    },
+    Provisional: {
+      label: 'Provisional',
+      icon: 'pending_actions',
+      badgeClass: 'bg-[#fff7ed] text-[#9a3412] border-[#f59e0b]/50',
+      message: 'Provisional registration – complete verification',
+      actionText: 'Complete Verification',
+    },
+    Unverified: {
+      label: 'Unverified',
+      icon: 'gpp_maybe',
+      badgeClass: 'bg-[#fef2f2] text-[#991b1b] border-[#ef4444]/40',
+      message: 'Unverified registration – submit NIN and farm walk to unlock subsidies',
+      actionText: 'Verify Identity',
+    },
+  };
+
+  const activeBadge = statusBadgeConfig[verificationStatus];
+  const showImageAvatar = Boolean(resolvedPhotoUrl && photoFailedForId !== activeFarmer?.id);
+
   return (
     <div className="space-y-6">
-      {/* Top Banner - Value Chain Overview & Focused Sell Button */}
-      <div className="bg-[#012d1d] text-white p-6 rounded-2xl shadow-sm border border-[#1b4332] flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2 mb-1.5">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#022c1b] bg-[#10b981] px-2.5 py-0.5 rounded-full font-mono">
-              FARMER VALUE CHAIN HUB
-            </span>
-            <span className="text-[10px] font-bold text-[#86af99] bg-[#1b4332] px-2.5 py-0.5 rounded-full border border-[#86af99]/30">
-              NIMC ID: {user.nin || '12345678901'}
-            </span>
-            <span className="text-[10px] font-bold text-[#c1ecd4] bg-[#1b4332] px-2.5 py-0.5 rounded-full border border-[#86af99]/30">
-              {user.farmSizeHectares || 4.5} Hectares • {user.cropTypes ? user.cropTypes.join(', ') : 'Yellow Maize'}
-            </span>
+      {/* SECTION A: Top Identity & Trust Bar + Unified Command Strip (ToR 2) */}
+      <section
+        aria-label="Farmer Identity and Trust Bar"
+        className="bg-white border border-[#c1c8c2] rounded-2xl overflow-hidden shadow-xs"
+      >
+        <div className="p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          {/* Identity & Trust Details */}
+          <div className="flex items-start gap-4 min-w-0">
+            {/* Farmer Portrait / Resilient Monogram Placeholder */}
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl border border-[#c1c8c2] bg-[#e7f5e8] shrink-0 overflow-hidden flex items-center justify-center">
+              {showImageAvatar && resolvedPhotoUrl ? (
+                <img
+                  src={resolvedPhotoUrl}
+                  alt={`${displayName} portrait`}
+                  referrerPolicy="no-referrer"
+                  onError={() => setPhotoFailedForId(activeFarmer?.id || 'fallback')}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center bg-[#f0f7f3] text-[#012d1d]">
+                  <span className="font-heading font-bold text-base sm:text-lg leading-none tracking-tight">
+                    {getFarmerInitials(displayName)}
+                  </span>
+                  <span className="text-[9px] font-medium text-[#3f6653] mt-1">Photo ID</span>
+                </div>
+              )}
+            </div>
+
+            <div className="min-w-0 space-y-1.5">
+              {/* Name + Verification Status Badge */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="font-heading font-bold text-xl sm:text-2xl text-[#012d1d] tracking-tight">
+                  {displayName}
+                </h1>
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md border text-xs font-bold whitespace-nowrap shrink-0 ${activeBadge.badgeClass}`}
+                >
+                  <span className="material-symbols-outlined text-[15px]">{activeBadge.icon}</span>
+                  <span>{activeBadge.label}</span>
+                </span>
+              </div>
+
+              {/* Clean Typographic Registry & Land Metadata (Zero Pill Clutter) */}
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#414844]">
+                <span className="inline-flex items-center gap-1.5 font-mono tabular-nums text-[#012d1d] font-semibold">
+                  <span>NIN: {showFullNin ? displayNin : maskNin(displayNin)}</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowFullNin((prev) => !prev)}
+                    className="text-[11px] font-sans font-semibold text-[#3f6653] hover:text-[#012d1d] underline cursor-pointer"
+                  >
+                    {showFullNin ? 'Mask' : 'Show'}
+                  </button>
+                </span>
+                <span aria-hidden="true" className="text-[#c1c8c2]">·</span>
+                <span className="font-medium text-[#1a1c1c]">
+                  {displayState} State, {displayLga} LGA
+                </span>
+                <span aria-hidden="true" className="text-[#c1c8c2]">·</span>
+                <span className="font-semibold text-[#012d1d] tabular-nums">
+                  {displayTotalHa.toFixed(1)} Ha Total Land
+                </span>
+                <span aria-hidden="true" className="text-[#c1c8c2]">·</span>
+                <span className="font-semibold text-[#012d1d] tabular-nums">
+                  {displayFarmCount} {displayFarmCount === 1 ? 'Farm' : 'Farms'}
+                </span>
+                {activeFarmer?.farmerCode && (
+                  <>
+                    <span aria-hidden="true" className="text-[#c1c8c2]">·</span>
+                    <span className="font-mono text-[#717973] tabular-nums">{activeFarmer.farmerCode}</span>
+                  </>
+                )}
+              </div>
+
+              {/* Contextual Verification Message + Remediation Link */}
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span
+                  className={
+                    verificationStatus === 'Verified'
+                      ? 'text-[#1b4332] font-medium'
+                      : verificationStatus === 'Provisional'
+                      ? 'text-[#9a3412] font-medium'
+                      : 'text-[#991b1b] font-medium'
+                  }
+                >
+                  {activeBadge.message}
+                </span>
+                {activeBadge.actionText && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('verify_identity')}
+                    className="font-bold text-[#012d1d] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {activeBadge.actionText} →
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Unified Command Strip */}
+        <div className="bg-[#012d1d] text-white px-5 sm:px-6 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="text-xs text-[#c1ecd4] truncate">
+            <span className="font-semibold text-white">{displayCoopName}</span>
+            <span aria-hidden="true" className="mx-2 text-[#86af99]">·</span>
+            <span>Primary Crops: {displayCrops.join(', ')}</span>
           </div>
 
-          <h1 className="font-heading font-black text-2xl sm:text-3xl text-white tracking-tight">
-            Welcome back, {user.name}
-          </h1>
-          <p className="text-xs text-[#86af99] mt-0.5">
-            {user.state} Cluster • Zaria Agricultural Cooperative Society • Zero Middlemen Offtake
-          </p>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleOpenSellModal()}
+              className="h-10 px-5 bg-[#10b981] hover:bg-[#059669] text-[#022c1b] font-heading font-bold text-xs sm:text-sm rounded-xl flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[18px]">add_circle</span>
+              <span>Sell Harvest (0% Fee)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowAudioSummary(!showAudioSummary)}
+              className="h-10 px-3.5 bg-[#1b4332] hover:bg-[#274e3d] text-[#c1ecd4] font-bold text-xs rounded-xl border border-[#86af99]/30 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Audio Farm Summary"
+            >
+              <span className="material-symbols-outlined text-[18px]">volume_up</span>
+              <span>Voice Brief</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveView('advisory')}
+              className="h-10 px-3.5 bg-[#1b4332] hover:bg-[#274e3d] text-white font-bold text-xs rounded-xl border border-[#86af99]/30 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
+            >
+              <span className="material-symbols-outlined text-[18px] text-[#38bdf8]">partly_cloudy_day</span>
+              <span>{userWeather.tempCelsius}°C</span>
+            </button>
+          </div>
         </div>
-
-        {/* Primary Functional Sell Harvest Action (Targeted CSS selector 1) */}
-        <button
-          onClick={handleOpenSellModal}
-          className="h-12 px-6 bg-[#10b981] hover:bg-[#059669] text-[#022c1b] font-heading font-black text-sm rounded-xl flex items-center gap-2 shadow-lg ring-2 ring-[#34d399]/50 transition-all active:scale-95 border border-[#34d399] cursor-pointer"
-        >
-          <span className="material-symbols-outlined text-[20px]">add_circle</span>
-          <span>Sell Harvest (0% Fee)</span>
-        </button>
-
-        {/* Secondary Fast Tools */}
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowAudioSummary(!showAudioSummary)}
-            className="h-11 px-3.5 bg-[#1b4332] hover:bg-[#274e3d] text-[#c1ecd4] font-bold text-xs rounded-xl border border-[#86af99]/40 flex items-center gap-1.5 transition-colors"
-            title="Audio Farm Summary"
-          >
-            <span className="material-symbols-outlined text-[18px]">volume_up</span>
-            <span className="hidden sm:inline">Voice Brief</span>
-          </button>
-
-          <button
-            onClick={() => setActiveView('advisory')}
-            className="h-11 px-3.5 bg-[#1b4332] hover:bg-[#274e3d] text-white font-bold text-xs rounded-xl border border-[#86af99]/40 flex items-center gap-1.5 transition-colors"
-          >
-            <span className="material-symbols-outlined text-[18px] text-[#38bdf8]">partly_cloudy_day</span>
-            <span>{userWeather.tempCelsius}°C</span>
-          </button>
-        </div>
-      </div>
+      </section>
 
       {/* Voice Farm Summary Bar (Multilingual Audio Dropdown) */}
       {showAudioSummary && (
-        <div className="p-4 bg-[#051a11] text-white rounded-2xl border border-[#10b981]/50 space-y-2 animate-fadeIn shadow-md">
+        <div className="p-4 bg-[#051a11] text-white rounded-2xl border border-[#10b981]/50 space-y-2 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-bold text-[#34d399]">
-              <span className="material-symbols-outlined text-[20px] animate-pulse">podcasts</span>
-              <span>Daily Value Chain Voice Briefing:</span>
+              <span className="material-symbols-outlined text-[20px]">podcasts</span>
+              <span>Daily Value Chain Voice Briefing ({displayName}):</span>
             </div>
 
             <div className="flex gap-1">
               {(['Hausa', 'English', 'Yoruba', 'Igbo'] as const).map((lang) => (
                 <button
                   key={lang}
+                  type="button"
                   onClick={() => setAudioLang(lang)}
-                  className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-all ${
+                  className={`px-2.5 py-1 text-[11px] font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                     audioLang === lang ? 'bg-[#10b981] text-[#022c1b]' : 'bg-[#1b4332] text-[#86af99] hover:text-white'
                   }`}
                 >
@@ -393,401 +819,527 @@ export const FarmerDashboard: React.FC = () => {
 
           <p className="text-xs text-[#c1ecd4] leading-relaxed italic bg-[#012d1d] p-3 rounded-xl border border-[#1b4332]">
             {audioLang === 'Hausa' &&
-              `"Barka da rana Malam ${user.name}. Amfanin gonarka na masara yana cikin rumbun ajiya a shirye don siyarwa. Kudadenka naira miliyan 3.7 na nan cikin amana (escrow). Danna koren maɓallin nan 'Sell Harvest' don siyarwa kai tsaye ga manyan masana'antu ba tare da 'yan tsakiya sun ci zalin ka ba."`}
+              `"Barka da rana ${displayName} (${displayLga}, ${displayState}). Gonakinka guda ${displayFarmCount} (${displayTotalHa.toFixed(1)} Ha) suna da matsayin ${verificationStatus}. Danna 'Sell Harvest' don siyarwa kai tsaye ga manyan masana'antu."`}
             {audioLang === 'English' &&
-              `"Good day ${user.name}. Your verified grain harvest is in the Zaria cooperative silo ready for offtake. You have ₦3,700,000 secured in Central Bank escrow. Click 'Sell Harvest' to sell directly to food processors at ₦37,000/bag with zero middleman deductions."`}
+              `"Good day ${displayName}. Your registry profile in ${displayLga}, ${displayState} covers ${displayFarmCount} ${displayFarmCount === 1 ? 'farm' : 'farms'} (${displayTotalHa.toFixed(1)} Ha) with status: ${verificationStatus}. Click 'Sell Harvest' for direct offtake at ₦37,000/bag with zero middleman fees."`}
             {audioLang === 'Yoruba' &&
-              `"Ẹ kú àbọ̀ ${user.name}. Àgbàdo rẹ ti wà ní àbà láti tà lónìí. Tẹ bọ́tìnnì 'Sell Harvest' láti ta tààrà fún àwọn ilé-iṣẹ́ oúnjẹ ní owó gidi."`}
+              `"Ẹ kú àbọ̀ ${displayName}. Àkọsílẹ̀ rẹ ní ${displayLga}, ${displayState} ní oko ${displayFarmCount} (${displayTotalHa.toFixed(1)} Ha) — ${verificationStatus}. Tẹ 'Sell Harvest' láti ta tààrà fún àwọn ilé-iṣẹ́ oúnjẹ."`}
             {audioLang === 'Igbo' &&
-              `"Nnọọ ${user.name}. Ọka gị dị njikere maka ire ere. Pịa bọtịnụ 'Sell Harvest' iji ree ya ndị na-emepụta nri n'ọnụ ahịa kacha mma n'enweghị ndị etiti."`}
+              `"Nnọọ ${displayName}. Ndebanye aha gị na ${displayLga}, ${displayState} nwere ugbo ${displayFarmCount} (${displayTotalHa.toFixed(1)} Ha) — ${verificationStatus}. Pịa 'Sell Harvest' iji ree ihe ubi gị ozugbo."`}
           </p>
         </div>
       )}
 
-      {/* 5-Stage Value Chain Pipeline Tracker */}
-      <div className="bg-white rounded-2xl border border-[#c1c8c2] p-5 space-y-4 shadow-xs">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-3 border-b border-[#e2e2e2]">
-          <div>
-            <h3 className="font-heading font-black text-base text-[#012d1d] flex items-center gap-2">
-              <span className="material-symbols-outlined text-[20px] text-[#10b981]">schema</span>
-              <span>Farm Value Chain Pipeline Tracker</span>
-            </h3>
-            <p className="text-xs text-[#717973]">
-              End-to-end tracking from certified inputs to harvest storage, offtake contracts, and guaranteed payment.
-            </p>
-          </div>
-
-          <span className="text-[11px] font-bold text-[#012d1d] bg-[#e7f5e8] px-3 py-1 rounded-full border border-[#10b981]/30">
-            Season: 2025/2026 Grain Offtake
-          </span>
-        </div>
-
-        {/* 5 Value Chain Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {valueChainStages.map((stage) => {
-            const isSelected = activeStage === stage.step;
-            return (
-              <div
-                key={stage.step}
-                onClick={() => {
-                  setActiveStage(stage.step);
-                  if (stage.actionView === 'quick_sell') {
-                    handleOpenSellModal();
-                  } else {
-                    setActiveView(stage.actionView);
-                  }
-                }}
-                className={`p-3.5 rounded-xl border flex flex-col justify-between cursor-pointer transition-all ${
-                  isSelected
-                    ? 'bg-[#012d1d] text-white border-[#012d1d] shadow-md ring-2 ring-[#10b981]/50'
-                    : 'bg-[#f9f9f9] border-[#e2e2e2] text-[#1a1c1c] hover:border-[#10b981] hover:bg-[#f3f3f3]'
-                }`}
-              >
-                <div>
-                  <div className="flex justify-between items-center mb-1.5">
-                    <span className={`text-[10px] font-bold uppercase tracking-wider ${isSelected ? 'text-[#86af99]' : 'text-[#717973]'}`}>
-                      Link {stage.step} of 5
-                    </span>
-                    <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded font-mono ${isSelected ? 'bg-[#10b981] text-[#022c1b]' : stage.badgeColor}`}>
-                      {stage.badge}
-                    </span>
-                  </div>
-
-                  <h4 className={`font-heading font-black text-xs leading-tight ${isSelected ? 'text-[#c1ecd4]' : 'text-[#012d1d]'}`}>
-                    {stage.title}
-                  </h4>
-                  <p className={`text-[11px] mt-1 leading-snug ${isSelected ? 'text-[#e7f5e8]' : 'text-[#414844]'}`}>
-                    {stage.summary}
-                  </p>
-                </div>
-
-                <div className="mt-3 pt-2 border-t border-black/10 flex items-center justify-between text-[11px] font-bold">
-                  <span className={isSelected ? 'text-[#34d399]' : 'text-[#012d1d]'}>{stage.actionLabel}</span>
-                  <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Financial & Harvest Operational Gauges */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        
-        {/* Card 1: Escrow & Wallet Revenue */}
-        <div className="bg-white p-5 rounded-2xl border border-[#c1c8c2] shadow-xs flex flex-col justify-between space-y-3">
-          <div>
-            <div className="flex justify-between items-center">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#717973]">Guaranteed Revenue</span>
-              <span className="p-1.5 rounded-lg bg-[#e7f5e8] text-[#012d1d]">
-                <span className="material-symbols-outlined text-[18px]">verified_user</span>
-              </span>
-            </div>
-            <div className="font-heading font-black text-2xl text-[#012d1d] mt-1">
+      {/* 2. ESSENTIALS AT A GLANCE: Money, Ready Harvest, Input Subsidy */}
+      <section
+        aria-label="Key Farm Numbers"
+        className="grid grid-cols-1 md:grid-cols-3 gap-4"
+      >
+        {/* Escrow & Wallet */}
+        <div className="bg-white p-5 rounded-2xl border border-[#c1c8c2] flex flex-col justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-xs font-semibold text-[#717973]">Escrow &amp; Wallet</div>
+            <div className="font-heading font-bold text-2xl text-[#012d1d] tabular-nums">
               ₦3,700,000
             </div>
-            <p className="text-[11px] text-[#414844] mt-0.5">
-              Locked in Central Bank Escrow for Waybill #{activeOrder?.trackingCode || 'TRK-NG-8892'}
+            <p className="text-xs text-[#414844] tabular-nums">
+              ₦1,500,000 ready to withdraw · Waybill #{activeOrder?.trackingCode || 'TRK-NG-8892'}
             </p>
           </div>
-
-          <div className="pt-2 border-t border-[#e2e2e2] flex justify-between items-center text-xs">
-            <span className="text-[#717973]">Available Wallet: <strong>₦1,500,000</strong></span>
+          <div className="pt-3 border-t border-[#e2e2e2] flex items-center justify-between text-xs">
             <button
+              type="button"
               onClick={handleWithdraw}
-              className="text-[#012d1d] font-bold hover:underline flex items-center gap-0.5"
+              className="font-bold text-[#012d1d] hover:underline cursor-pointer whitespace-nowrap"
             >
-              <span>{withdrawSuccess ? 'Payout Sent ✓' : 'Withdraw →'}</span>
+              {withdrawSuccess ? 'Payout Sent ✓' : 'Withdraw Funds →'}
             </button>
-          </div>
-        </div>
-
-        {/* Card 2: Uncommitted Harvest Ready to Sell */}
-        <div className="bg-white p-5 rounded-2xl border border-[#c1c8c2] shadow-xs flex flex-col justify-between space-y-3">
-          <div>
-            <div className="flex justify-between items-center">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#717973]">Stored Harvest For Sale</span>
-              <span className="p-1.5 rounded-lg bg-[#e7f5e8] text-[#012d1d]">
-                <span className="material-symbols-outlined text-[18px]">inventory_2</span>
-              </span>
-            </div>
-            <div className="font-heading font-black text-2xl text-[#012d1d] mt-1">
-              {batches[0].availableBags} Bags <span className="text-xs font-normal text-[#717973]">({batches[0].totalTonnes} MT)</span>
-            </div>
-            <p className="text-[11px] text-[#414844] mt-0.5">
-              Dry Yellow Maize • Moisture {batches[0].moisturePercent}% (PICS sealed)
-            </p>
-          </div>
-
-          <div className="pt-2 border-t border-[#e2e2e2] flex justify-between items-center text-xs">
-            <span className="text-[#10b981] font-mono font-bold">₦{batches[0].benchmarkPricePerBag.toLocaleString()} / bag</span>
             <button
-              onClick={handleOpenSellModal}
-              className="px-2.5 py-1 bg-[#012d1d] text-white font-bold rounded-lg hover:bg-[#1b4332] text-[11px]"
+              type="button"
+              onClick={() => setActiveView('wallet')}
+              className="text-[#414844] hover:text-[#012d1d] font-medium cursor-pointer whitespace-nowrap"
             >
-              Sell Now
+              Open Wallet
             </button>
           </div>
         </div>
 
-        {/* Card 3: Zero Middleman Direct Value Retained */}
-        <div className="bg-white p-5 rounded-2xl border border-[#c1c8c2] shadow-xs flex flex-col justify-between space-y-3">
-          <div>
-            <div className="flex justify-between items-center">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#717973]">Direct Farmer Advantage</span>
-              <span className="p-1.5 rounded-lg bg-[#c1ecd4] text-[#002114]">
-                <span className="material-symbols-outlined text-[18px]">trending_up</span>
-              </span>
+        {/* Ready Harvest in Storage */}
+        <div className="bg-white p-5 rounded-2xl border border-[#c1c8c2] flex flex-col justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-xs font-semibold text-[#717973]">Harvest Ready to Sell</div>
+            <div className="font-heading font-bold text-2xl text-[#012d1d] tabular-nums">
+              {batches[0].availableBags} Bags{' '}
+              <span className="text-sm font-normal text-[#717973]">({batches[0].totalTonnes} MT)</span>
             </div>
-            <div className="font-heading font-black text-2xl text-[#10b981] mt-1">
-              +₦850,000
-            </div>
-            <p className="text-[11px] text-[#414844] mt-0.5">
-              Extra profit saved by selling direct to offtakers vs local predatory brokers
+            <p className="text-xs text-[#414844] tabular-nums">
+              Yellow Maize · ₦{batches[0].benchmarkPricePerBag.toLocaleString()}/bag (+₦850,000 over broker)
             </p>
           </div>
-
-          <div className="pt-2 border-t border-[#e2e2e2] flex justify-between items-center text-xs text-[#717973]">
-            <span>Middlemen: ₦285k/MT</span>
-            <span className="text-[#012d1d] font-bold">AgroApp: ₦370k/MT</span>
-          </div>
-        </div>
-
-        {/* Card 4: Subsidies & Input Allocation */}
-        <div className="bg-white p-5 rounded-2xl border border-[#c1c8c2] shadow-xs flex flex-col justify-between space-y-3">
-          <div>
-            <div className="flex justify-between items-center">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#717973]">Federal Input Subsidy</span>
-              <span className="p-1.5 rounded-lg bg-[#ffefe5] text-[#d84315]">
-                <span className="material-symbols-outlined text-[18px]">water_drop</span>
-              </span>
-            </div>
-            <div className="font-heading font-black text-2xl text-[#d84315] mt-1">
-              6 Bags NPK
-            </div>
-            <p className="text-[11px] text-[#414844] mt-0.5">
-              50% Government Subsidized Voucher (Wet Season 2025/2026)
-            </p>
-          </div>
-
-          <div className="pt-2 border-t border-[#e2e2e2] flex justify-between items-center text-xs">
-            <span className="text-[#717973]">Merchant: Kano Inputs Hub</span>
+          <div className="pt-3 border-t border-[#e2e2e2] flex items-center justify-between text-xs">
             <button
-              onClick={() => setActiveView('marketplace')}
-              className="text-[#d84315] font-bold hover:underline"
+              type="button"
+              onClick={() => handleOpenSellModal()}
+              className="font-bold text-[#012d1d] hover:underline cursor-pointer whitespace-nowrap"
             >
-              Claim Voucher →
+              Sell Harvest Now →
             </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Value Chain Core Operations: Active Offtake Order & Satellite Dispatch */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* Active Offtake Contract with Buyer */}
-        <div className="lg:col-span-2 bg-white rounded-2xl border border-[#c1c8c2] p-5 space-y-4 shadow-xs">
-          <div className="flex justify-between items-center pb-2 border-b border-[#e2e2e2]">
-            <div>
-              <h3 className="font-heading font-black text-base text-[#012d1d] flex items-center gap-2">
-                <span className="material-symbols-outlined text-[20px] text-[#10b981]">local_shipping</span>
-                <span>Active Produce Offtake Contract & Freight</span>
-              </h3>
-              <p className="text-[11px] text-[#717973]">
-                Produce in transit protected by Central Bank / Bank of Agriculture digital escrow.
-              </p>
-            </div>
-
-            <span className="text-[10px] bg-[#ffdeac] text-[#281900] font-bold px-2.5 py-0.5 rounded-full font-mono">
-              IN TRANSIT (GPS WAYBILL)
+            <span className="text-[#3f6653] font-medium tabular-nums">
+              {batches[0].moisturePercent}% moisture
             </span>
           </div>
+        </div>
 
-          {activeOrder && (
-            <div className="p-4 bg-[#f9f9f9] border border-[#e2e2e2] rounded-xl space-y-3">
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                <div className="flex items-center gap-3">
-                  <img
-                    src={activeOrder.imageUrl}
-                    alt={activeOrder.cropTitle}
-                    className="w-14 h-14 rounded-xl object-cover border border-[#c1c8c2]"
-                  />
-                  <div>
-                    <h4 className="font-bold text-sm text-[#1a1c1c]">{activeOrder.cropTitle}</h4>
-                    <p className="text-xs text-[#717973]">
-                      Offtaker: <strong className="text-[#012d1d]">{activeOrder.buyerName}</strong> • {activeOrder.quantity} Bags (10 MT)
-                    </p>
-                    <p className="text-[11px] text-[#414844] font-mono mt-0.5">
-                      Hauler: {activeOrder.transporterName || 'Ibrahim Logistics'} • Plate: KAD-882-X
-                    </p>
+        {/* Federal Input Subsidy (Registry-Gated) */}
+        <div className="bg-white p-5 rounded-2xl border border-[#c1c8c2] flex flex-col justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-xs font-semibold text-[#717973]">Input Subsidy Quota</div>
+            <div
+              className={`font-heading font-bold text-2xl tabular-nums ${
+                verificationStatus === 'Verified'
+                  ? 'text-[#012d1d]'
+                  : verificationStatus === 'Provisional'
+                  ? 'text-[#9a3412]'
+                  : 'text-[#991b1b]'
+              }`}
+            >
+              {verificationStatus === 'Unverified'
+                ? 'Locked (0 Units)'
+                : myActiveVouchers.length > 0
+                ? `${totalVoucherUnits} ${myActiveVouchers[0].unit}s`
+                : `${liveEligibility?.maxUnits || 0} Units`}
+            </div>
+            <p className="text-xs text-[#414844]">
+              {verificationStatus === 'Unverified'
+                ? 'Verify NIN & farm to unlock subsidized inputs'
+                : myActiveVouchers.length > 0
+                ? `${myActiveVouchers[0].inputItem} · ${
+                    verificationStatus === 'Provisional' ? '50% Provisional Cap' : 'Full Quota Unlocked'
+                  }`
+                : `${matchingTranche?.inputItem || 'NAGS-AP Support'} (${verificationStatus})`}
+            </p>
+          </div>
+          <div className="pt-3 border-t border-[#e2e2e2] flex items-center justify-between text-xs gap-2">
+            <span className="text-[#717973] truncate">
+              {myActiveVouchers[0]?.agroDealerName || matchingTranche?.agroDealerName || 'State Agro-Hub'}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                setActiveView(verificationStatus === 'Unverified' ? 'verify_identity' : 'farmer_inputs')
+              }
+              className="font-bold text-[#012d1d] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {verificationStatus === 'Unverified' ? 'Verify Now →' : 'View Inputs →'}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. MY FARMS (Structured Multi-Farm & GPS Registry) */}
+      <section
+        aria-label="My Registered Farms"
+        className="bg-white rounded-2xl border border-[#c1c8c2] p-5 sm:p-6 space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#e2e2e2]">
+          <div>
+            <h2 className="font-heading font-bold text-lg text-[#012d1d]">My Farms</h2>
+            <p className="text-xs text-[#414844] mt-0.5 tabular-nums">
+              <strong className="text-[#012d1d]">
+                You have {displayFarmCount} {displayFarmCount === 1 ? 'farm' : 'farms'} across{' '}
+                {distinctStateCount} {distinctStateCount === 1 ? 'state' : 'states'}
+              </strong>
+              <span aria-hidden="true" className="mx-2 text-[#c1c8c2]">·</span>
+              <span>{displayTotalHa.toFixed(1)} Ha total</span>
+              <span aria-hidden="true" className="mx-2 text-[#c1c8c2]">·</span>
+              <span>
+                {verifiedFarmsCount} verified
+                {pendingFarmsCount > 0 ? `, ${pendingFarmsCount} awaiting review` : ''}
+              </span>
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleOpenAddFarmModal}
+            className="h-10 px-4 rounded-xl bg-[#012d1d] hover:bg-[#1b4332] text-white font-heading font-bold text-xs flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[18px]">add_location_alt</span>
+            <span>Add New Farm</span>
+          </button>
+        </div>
+
+        {farmerFarms.length === 0 ? (
+          <div className="p-6 rounded-xl bg-[#f9f9f9] border border-dashed border-[#c1c8c2] text-center space-y-2">
+            <p className="text-sm font-semibold text-[#012d1d]">No farm holdings registered yet</p>
+            <p className="text-xs text-[#717973]">
+              Add your first farm with its location and GPS coordinates for field verification.
+            </p>
+            <button
+              type="button"
+              onClick={handleOpenAddFarmModal}
+              className="mt-1 h-9 px-4 rounded-lg bg-[#012d1d] text-white text-xs font-bold cursor-pointer"
+            >
+              Add New Farm
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {farmerFarms.map((farm) => {
+              const farmBadge = statusBadgeConfig[farm.verificationStatus];
+              const plotCount = farm.plots?.length || 0;
+              return (
+                <article
+                  key={farm.id}
+                  className="rounded-xl border border-[#c1c8c2] bg-white p-4 flex flex-col justify-between gap-3 hover:border-[#012d1d] transition-colors"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="font-heading font-bold text-sm text-[#012d1d] leading-snug">
+                          {farm.name}
+                        </h3>
+                        <div className="text-[11px] text-[#717973] mt-0.5 tabular-nums">
+                          {farm.state} State, {farm.lga} LGA
+                        </div>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap shrink-0 ${farmBadge.badgeClass}`}
+                      >
+                        <span className="material-symbols-outlined text-[13px]">{farmBadge.icon}</span>
+                        <span>{farmBadge.label}</span>
+                      </span>
+                    </div>
+
+                    <div className="flex items-baseline justify-between gap-2 pt-2 border-t border-[#f0f0f0] text-xs">
+                      <span className="font-semibold text-[#012d1d] truncate">
+                        {farm.primaryCrops.join(', ')}
+                      </span>
+                      <span className="font-heading font-bold text-sm text-[#012d1d] tabular-nums shrink-0">
+                        {farm.sizeHectares.toFixed(1)} Ha
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-1 min-w-0 text-[#414844]">
+                        <span className="material-symbols-outlined text-[14px] text-[#3f6653] shrink-0">
+                          my_location
+                        </span>
+                        {farm.coordinatesLabel ? (
+                          <span className="font-mono tabular-nums truncate text-[#012d1d]">
+                            {farm.coordinatesLabel}
+                          </span>
+                        ) : (
+                          <span className="text-[#9a3412] font-medium truncate">
+                            Add GPS for vetting
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditGps(farm)}
+                        className="font-semibold text-[#012d1d] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {farm.coordinatesLabel ? 'Update GPS' : 'Add GPS'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="pt-2.5 border-t border-[#e2e2e2] flex items-center justify-between text-[11px]">
+                    <span className="text-[#717973] tabular-nums">
+                      {plotCount} mapped {plotCount === 1 ? 'plot' : 'plots'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('farm_records')}
+                      className="font-bold text-[#012d1d] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Crop Cycles →
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* 4. OPERATIONS WORKSPACE (Minimalist Tabbed View for Deliveries, Prices & Season Guide) */}
+      <section
+        aria-label="Farm Operations and Market Activity"
+        className="bg-white rounded-2xl border border-[#c1c8c2] overflow-hidden"
+      >
+        <div className="px-5 py-3.5 border-b border-[#e2e2e2] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h2 className="font-heading font-bold text-base text-[#012d1d]">
+            Sales, Prices &amp; Season Progress
+          </h2>
+
+          <div className="flex items-center gap-1 p-1 bg-[#f3f3f3] rounded-xl text-xs w-fit">
+            {(
+              [
+                { id: 'delivery', label: 'Deliveries & Bids' },
+                { id: 'market', label: 'Prices & Storage' },
+                { id: 'journey', label: '5-Step Season Guide' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveOpsTab(tab.id)}
+                className={`px-3 py-1.5 rounded-lg font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  activeOpsTab === tab.id
+                    ? 'bg-white text-[#012d1d] shadow-xs'
+                    : 'text-[#414844] hover:text-[#012d1d]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Tab 1: Active Delivery & Direct Buyer Bids */}
+        {activeOpsTab === 'delivery' && (
+          <div className="divide-y divide-[#e2e2e2]">
+            {activeOrder && (
+              <div className="p-5 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {!failedMediaIds[activeOrder.id] && activeOrder.imageUrl ? (
+                      <img
+                        src={activeOrder.imageUrl}
+                        alt={activeOrder.cropTitle}
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedMediaIds((prev) => ({ ...prev, [activeOrder.id]: true }))
+                        }
+                        className="w-12 h-12 rounded-xl object-cover border border-[#c1c8c2] shrink-0"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded-xl bg-[#f0f7f3] border border-[#c1c8c2] text-[#012d1d] flex items-center justify-center shrink-0">
+                        <span className="material-symbols-outlined text-[22px]">local_shipping</span>
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-heading font-bold text-sm text-[#012d1d] truncate">
+                        {activeOrder.cropTitle}
+                      </div>
+                      <div className="text-xs text-[#414844]">
+                        Buyer: <strong className="text-[#012d1d]">{activeOrder.buyerName}</strong> ·{' '}
+                        <span className="font-mono tabular-nums">Waybill #{activeOrder.trackingCode}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="sm:text-right shrink-0">
+                    <div className="font-heading font-bold text-lg text-[#012d1d] tabular-nums">
+                      ₦{activeOrder.totalPrice.toLocaleString()}
+                    </div>
+                    <div className="text-[11px] font-semibold text-[#1b4332]">
+                      In Transit · 100% Escrow Protected
+                    </div>
                   </div>
                 </div>
 
-                <div className="text-right">
-                  <div className="font-heading font-black text-xl text-[#012d1d]">
-                    ₦{activeOrder.totalPrice.toLocaleString()}
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-[11px] text-[#717973] tabular-nums">
+                    <span>From: {activeOrder.originState}</span>
+                    <span className="font-semibold text-[#012d1d]">Passing Ore Corridor</span>
+                    <span>To: {activeOrder.destinationState}</span>
                   </div>
-                  <span className="text-[10px] font-bold text-[#10b981] bg-[#e7f5e8] px-2 py-0.5 rounded font-mono">
-                    100% Escrow Funded
-                  </span>
-                </div>
-              </div>
-
-              {/* Transit Corridor Visual Bar */}
-              <div className="space-y-1.5 pt-2 border-t border-[#e2e2e2]">
-                <div className="flex justify-between text-[11px] font-mono text-[#717973]">
-                  <span>Origin: {activeOrder.originState} (Grain Silo)</span>
-                  <span className="font-bold text-[#10b981]">Passing: Ore Corridor (64 km/h)</span>
-                  <span>Destination: {activeOrder.destinationState}</span>
+                  <div className="w-full bg-[#e8e8e8] h-2 rounded-full overflow-hidden">
+                    <div className="bg-[#012d1d] h-full rounded-full" style={{ width: '68%' }} />
+                  </div>
                 </div>
 
-                <div className="w-full bg-[#e8e8e8] h-2.5 rounded-full overflow-hidden">
-                  <div className="bg-[#012d1d] h-full rounded-full transition-all duration-700" style={{ width: '68%' }} />
-                </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-                <span className="text-[11px] text-[#717973] font-mono">
-                  Waybill Code: <strong>{activeOrder.trackingCode}</strong>
-                </span>
-
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                   <button
+                    type="button"
                     onClick={() => setActiveView('orders')}
-                    className="px-3.5 py-1.5 bg-[#012d1d] text-[#c1ecd4] font-bold text-xs rounded-lg hover:bg-[#1b4332] flex items-center gap-1.5 shadow-xs"
-                  >
-                    <span className="material-symbols-outlined text-[16px] text-[#10b981] animate-pulse">satellite_alt</span>
-                    <span>View Real-Time Satellite Map</span>
-                  </button>
-
-                  <button
-                    onClick={() => setActiveView('orders')}
-                    className="px-3 py-1.5 bg-[#f3f3f3] border border-[#c1c8c2] text-[#012d1d] font-bold text-xs rounded-lg hover:bg-[#e8e8e8]"
+                    className="h-9 px-3.5 rounded-lg border border-[#c1c8c2] bg-white hover:bg-[#f3f3f3] text-[#012d1d] text-xs font-bold cursor-pointer whitespace-nowrap"
                   >
                     Waybill Details
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('orders')}
+                    className="h-9 px-4 rounded-lg bg-[#012d1d] hover:bg-[#1b4332] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">satellite_alt</span>
+                    <span>Track Delivery</span>
+                  </button>
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Institutional Offtaker Procurement Opportunities */}
-          <div className="pt-2">
-            <div className="flex justify-between items-center mb-2">
-              <h4 className="font-heading font-bold text-xs text-[#012d1d] uppercase tracking-wider">
-                Direct Buyer Procurement Requests (Sell Immediately)
-              </h4>
-              <span className="text-[10px] text-[#717973]">Verified Offtakers</span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div className="p-3 bg-[#f9f9f9] border border-[#e2e2e2] rounded-xl flex justify-between items-center text-xs">
-                <div>
-                  <div className="font-bold text-[#1a1c1c]">Grand Cereals / Animal Feed Ltd</div>
-                  <div className="text-[11px] text-[#717973]">Needs: 50 MT Soybeans • Jos Hub</div>
-                  <div className="font-mono font-bold text-[#012d1d] text-xs mt-0.5">₦420,000 / Tonne</div>
-                </div>
+            <div className="p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-heading font-bold text-xs text-[#012d1d]">
+                  Ready Buyer Offers (Sell Immediately)
+                </h3>
                 <button
-                  onClick={handleOpenSellModal}
-                  className="px-3 py-1.5 bg-[#e7f5e8] text-[#012d1d] font-bold rounded-lg hover:bg-[#c1ecd4] border border-[#10b981]/30 shrink-0"
+                  type="button"
+                  onClick={() => setActiveView('marketplace')}
+                  className="text-xs font-bold text-[#012d1d] hover:underline cursor-pointer"
                 >
-                  Fulfill Bid
+                  All Buyers →
                 </button>
               </div>
 
-              <div className="p-3 bg-[#f9f9f9] border border-[#e2e2e2] rounded-xl flex justify-between items-center text-xs">
-                <div>
-                  <div className="font-bold text-[#1a1c1c]">Premium Food Flour Mills</div>
-                  <div className="text-[11px] text-[#717973]">Needs: 100 MT Yellow Maize • Kaduna</div>
-                  <div className="font-mono font-bold text-[#012d1d] text-xs mt-0.5">₦375,000 / Tonne</div>
-                </div>
-                <button
-                  onClick={handleOpenSellModal}
-                  className="px-3 py-1.5 bg-[#e7f5e8] text-[#012d1d] font-bold rounded-lg hover:bg-[#c1ecd4] border border-[#10b981]/30 shrink-0"
-                >
-                  Fulfill Bid
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Right Column: Harvest Quality & Grain Spot Prices */}
-        <div className="space-y-6">
-          {/* Grain Quality & Storage Meter */}
-          <div className="bg-white rounded-2xl border border-[#c1c8c2] p-5 space-y-3 shadow-xs">
-            <div className="flex justify-between items-center pb-2 border-b border-[#e2e2e2]">
-              <h3 className="font-heading font-black text-sm text-[#012d1d] flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-[18px] text-[#10b981]">sanitizer</span>
-                <span>Harvest Quality & Storage Safety</span>
-              </h3>
-              <span className="text-[10px] font-bold text-[#002114] bg-[#c1ecd4] px-2 py-0.5 rounded font-mono">
-                GRADE A
-              </span>
-            </div>
-
-            <div className="space-y-2 text-xs">
-              <div className="flex justify-between items-center">
-                <span className="text-[#717973]">Grain Moisture Content:</span>
-                <span className="font-mono font-bold text-[#10b981]">12.6% (Target &lt;13.5%)</span>
-              </div>
-              <div className="w-full bg-[#e8e8e8] h-2 rounded-full overflow-hidden">
-                <div className="bg-[#10b981] h-full w-[45%]" />
-              </div>
-              <p className="text-[10px] text-[#414844]">
-                Low moisture safeguards against aflatoxin mold. Safe for 12 months in PICS hermetic bags.
-              </p>
-
-              <div className="pt-2 border-t border-[#e2e2e2] space-y-1">
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-[#717973]">Storage Facility:</span>
-                  <span className="font-bold text-[#1a1c1c]">Zaria Co-op Silo Bay 4</span>
-                </div>
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-[#717973]">Certified Warehousing Receipt:</span>
-                  <span className="font-mono font-bold text-[#012d1d]">WHR-KD-8891</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Live Market Commodity Prices */}
-          <div className="bg-white rounded-2xl border border-[#c1c8c2] p-5 space-y-3 shadow-xs">
-            <div className="flex justify-between items-center pb-2 border-b border-[#e2e2e2]">
-              <h3 className="font-heading font-black text-sm text-[#012d1d] flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-[18px] text-[#10b981]">trending_up</span>
-                <span>Today's Grain Spot Benchmarks</span>
-              </h3>
-              <button
-                onClick={() => setActiveView('marketplace')}
-                className="text-[11px] font-bold text-[#012d1d] hover:underline"
-              >
-                Market →
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {marketPrices.slice(0, 3).map((mp) => (
-                <div key={mp.id} className="p-2.5 rounded-xl bg-[#f9f9f9] border border-[#e2e2e2] flex justify-between items-center text-xs">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="p-3.5 rounded-xl bg-[#f9f9f9] border border-[#e2e2e2] flex items-center justify-between gap-3 text-xs">
                   <div>
-                    <span className="font-bold text-[#1a1c1c]">{mp.crop}</span>
-                    <span className="block text-[10px] text-[#717973]">{mp.unit} • {mp.topState}</span>
+                    <div className="font-bold text-[#012d1d]">Grand Cereals / Animal Feed Ltd</div>
+                    <div className="text-[11px] text-[#717973]">50 MT Soybeans · Jos Hub</div>
+                    <div className="font-mono font-bold text-[#012d1d] mt-1 tabular-nums">
+                      ₦420,000 / Tonne
+                    </div>
                   </div>
-                  <div className="text-right">
-                    <span className="font-mono font-bold text-sm text-[#012d1d]">
-                      ₦{mp.priceNaira.toLocaleString()}
-                    </span>
-                    <span className="block text-[10px] text-[#10b981] font-bold">
-                      +{mp.changePercent}%
-                    </span>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenSellModal()}
+                    className="h-9 px-3.5 rounded-lg bg-[#012d1d] hover:bg-[#1b4332] text-white font-bold text-xs shrink-0 cursor-pointer whitespace-nowrap"
+                  >
+                    Sell Now
+                  </button>
                 </div>
-              ))}
+
+                <div className="p-3.5 rounded-xl bg-[#f9f9f9] border border-[#e2e2e2] flex items-center justify-between gap-3 text-xs">
+                  <div>
+                    <div className="font-bold text-[#012d1d]">Premium Food Flour Mills</div>
+                    <div className="text-[11px] text-[#717973]">100 MT Yellow Maize · Kaduna</div>
+                    <div className="font-mono font-bold text-[#012d1d] mt-1 tabular-nums">
+                      ₦375,000 / Tonne
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenSellModal()}
+                    className="h-9 px-3.5 rounded-lg bg-[#012d1d] hover:bg-[#1b4332] text-white font-bold text-xs shrink-0 cursor-pointer whitespace-nowrap"
+                  >
+                    Sell Now
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      </div>
+        )}
+
+        {/* Tab 2: Today's Prices & Storage Quality */}
+        {activeOpsTab === 'market' && (
+          <div className="p-5 grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-heading font-bold text-xs text-[#012d1d]">
+                  Today&apos;s Grain Spot Prices
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('marketplace')}
+                  className="text-xs font-bold text-[#012d1d] hover:underline cursor-pointer"
+                >
+                  Open Marketplace →
+                </button>
+              </div>
+              <div className="divide-y divide-[#e2e2e2] border border-[#e2e2e2] rounded-xl overflow-hidden">
+                {marketPrices.slice(0, 3).map((mp) => (
+                  <div
+                    key={mp.id}
+                    className="px-4 py-3 bg-[#f9f9f9] flex items-center justify-between text-xs"
+                  >
+                    <div>
+                      <div className="font-bold text-[#012d1d]">{mp.crop}</div>
+                      <div className="text-[11px] text-[#717973]">
+                        {mp.unit} · {mp.topState}
+                      </div>
+                    </div>
+                    <div className="text-right tabular-nums">
+                      <div className="font-mono font-bold text-sm text-[#012d1d]">
+                        ₦{mp.priceNaira.toLocaleString()}
+                      </div>
+                      <div className="text-[11px] font-semibold text-[#1b4332]">
+                        +{mp.changePercent}%
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-3 border-t lg:border-t-0 lg:border-l border-[#e2e2e2] pt-4 lg:pt-0 lg:pl-6 text-xs">
+              <div className="flex items-center justify-between">
+                <h3 className="font-heading font-bold text-xs text-[#012d1d]">
+                  Stored Harvest Quality
+                </h3>
+                <span className="font-bold text-[#002114]">Grade A</span>
+              </div>
+              <div className="space-y-2">
+                <div className="flex justify-between tabular-nums">
+                  <span className="text-[#717973]">Grain Moisture:</span>
+                  <span className="font-mono font-bold text-[#1b4332]">12.6% (Safe &lt;13.5%)</span>
+                </div>
+                <div className="w-full bg-[#e8e8e8] h-2 rounded-full overflow-hidden">
+                  <div className="bg-[#10b981] h-full w-[45%]" />
+                </div>
+                <p className="text-[11px] text-[#414844]">
+                  Stored in PICS hermetic bags at Zaria Co-op Silo Bay 4 (Receipt WHR-KD-8891).
+                </p>
+                <div className="pt-2 border-t border-[#e2e2e2] flex items-center justify-between">
+                  <span className="text-[#717973]">Perishable Produce?</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('cold_chain')}
+                    className="font-bold text-[#012d1d] hover:underline cursor-pointer whitespace-nowrap"
+                  >
+                    Solar Cold Pods →
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 3: Clean 5-Step Season Guide */}
+        {activeOpsTab === 'journey' && (
+          <div className="divide-y divide-[#e2e2e2]">
+            {valueChainStages.map((stage) => {
+              const isSelected = activeStage === stage.step;
+              return (
+                <div
+                  key={stage.step}
+                  className={`px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition-colors ${
+                    isSelected ? 'bg-[#f0f7f3]' : 'hover:bg-[#f9f9f9]'
+                  }`}
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-heading font-bold text-[#012d1d]">{stage.title}</span>
+                      <span className="text-[#717973]">·</span>
+                      <span className="font-semibold text-[#1b4332]">{stage.badge}</span>
+                    </div>
+                    <p className="text-xs text-[#414844]">{stage.summary}</p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveStage(stage.step);
+                      if (stage.actionView === 'quick_sell') {
+                        handleOpenSellModal();
+                      } else {
+                        setActiveView(stage.actionView);
+                      }
+                    }}
+                    className="h-8 px-3.5 rounded-lg border border-[#c1c8c2] bg-white hover:border-[#012d1d] text-[#012d1d] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {stage.actionLabel} →
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* Realistic Multi-Step Harvest Selling & Escrow Execution Modal */}
       {showQuickSellModal && (
@@ -889,11 +1441,21 @@ export const FarmerDashboard: React.FC = () => {
                           }`}
                         >
                           <div className="flex items-center gap-3">
-                            <img
-                              src={batch.imageUrl}
-                              alt={batch.cropName}
-                              className="w-12 h-12 rounded-xl object-cover border border-[#c1c8c2]"
-                            />
+                            {!failedMediaIds[batch.id] && batch.imageUrl ? (
+                              <img
+                                src={batch.imageUrl}
+                                alt={batch.cropName}
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setFailedMediaIds((prev) => ({ ...prev, [batch.id]: true }))
+                                }
+                                className="w-12 h-12 rounded-xl object-cover border border-[#c1c8c2] shrink-0"
+                              />
+                            ) : (
+                              <div className="w-12 h-12 rounded-xl bg-[#e7f5e8] border border-[#c1c8c2] text-[#012d1d] flex items-center justify-center shrink-0">
+                                <span className="material-symbols-outlined text-[20px]">inventory_2</span>
+                              </div>
+                            )}
                             <div>
                               <div className="font-bold text-sm text-[#1a1c1c]">{batch.cropName}</div>
                               <div className="text-[#717973] text-[11px]">
@@ -1399,7 +1961,7 @@ export const FarmerDashboard: React.FC = () => {
                     }}
                     className="h-11 px-4 bg-[#012d1d] hover:bg-[#1b4332] text-[#c1ecd4] font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-md transition-all active:scale-95 border border-[#10b981]/50 cursor-pointer"
                   >
-                    <span className="material-symbols-outlined text-[18px] text-[#10b981] animate-pulse">satellite_alt</span>
+                    <span className="material-symbols-outlined text-[18px] text-[#10b981]">satellite_alt</span>
                     <span>Track Satellite Dispatch</span>
                   </button>
 
@@ -1497,7 +2059,7 @@ export const FarmerDashboard: React.FC = () => {
                 <div className="grid grid-cols-3 p-3">
                   <span className="font-bold text-[#717973]">Depositor (Farmer):</span>
                   <span className="col-span-2 text-[#1a1c1c] font-medium">
-                    {user.name} • NIMC NIN: {user.nin || '12345678901'} (Zaria Co-op)
+                    {displayName} • NIMC NIN: {maskNin(displayNin)} ({displayLga}, {displayState})
                   </span>
                 </div>
                 <div className="grid grid-cols-3 p-3">
@@ -1571,9 +2133,333 @@ export const FarmerDashboard: React.FC = () => {
         </div>
       )}
 
+      {/* Add New Farm Modal (Cross-State Registry Enrollment + Physical GPS Coordinates) */}
+      {showAddFarmModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+          <div className="bg-white rounded-2xl border border-[#c1c8c2] max-w-xl w-full p-6 space-y-5 shadow-2xl my-auto">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#e2e2e2]">
+              <div>
+                <h3 className="font-heading font-bold text-lg text-[#012d1d]">
+                  Add New Farm Holding
+                </h3>
+                <p className="text-xs text-[#717973] mt-0.5">
+                  Register a new farm in any state. Submitted holdings enter the Registry as Provisional until verified by state field regulators.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddFarmModal(false)}
+                aria-label="Close Add New Farm modal"
+                className="p-1.5 rounded-lg hover:bg-[#f3f3f3] text-[#717973] cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
+            </div>
+
+            {addFarmError && (
+              <div className="p-3 rounded-xl bg-[#fef2f2] border border-[#fca5a5] text-xs font-semibold text-[#991b1b]">
+                {addFarmError}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmitNewFarm} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-bold text-[#1a1c1c] mb-1">Farm Name *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Gwagwalada Sesame Outpost"
+                  value={newFarmForm.name}
+                  onChange={(e) => setNewFarmForm({ ...newFarmForm, name: e.target.value })}
+                  className="w-full h-10 px-3 rounded-lg border border-[#c1c8c2] bg-white text-[#1a1c1c] focus:outline-none focus:border-[#012d1d]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-[#1a1c1c] mb-1">State *</label>
+                  <select
+                    value={newFarmForm.state}
+                    onChange={(e) => {
+                      const nextState = e.target.value;
+                      const nextLga = (NIGERIA_REGISTRY_LOCATIONS[nextState] || ['Central'])[0];
+                      setNewFarmForm({ ...newFarmForm, state: nextState, lga: nextLga });
+                    }}
+                    className="w-full h-10 px-2.5 rounded-lg border border-[#c1c8c2] bg-white text-[#1a1c1c] focus:outline-none focus:border-[#012d1d]"
+                  >
+                    {Object.keys(NIGERIA_REGISTRY_LOCATIONS).map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#1a1c1c] mb-1">LGA *</label>
+                  <select
+                    value={newFarmForm.lga}
+                    onChange={(e) => setNewFarmForm({ ...newFarmForm, lga: e.target.value })}
+                    className="w-full h-10 px-2.5 rounded-lg border border-[#c1c8c2] bg-white text-[#1a1c1c] focus:outline-none focus:border-[#012d1d]"
+                  >
+                    {(NIGERIA_REGISTRY_LOCATIONS[newFarmForm.state] || ['Central']).map((lga) => (
+                      <option key={lga} value={lga}>
+                        {lga}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#1a1c1c] mb-1">Size (Hectares) *</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    required
+                    value={newFarmForm.sizeHectares}
+                    onChange={(e) => setNewFarmForm({ ...newFarmForm, sizeHectares: e.target.value })}
+                    className="w-full h-10 px-3 rounded-lg border border-[#c1c8c2] bg-white font-mono tabular-nums text-[#012d1d] font-bold focus:outline-none focus:border-[#012d1d]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-[#1a1c1c] mb-1">Community / Ward</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Dobi Ward"
+                    value={newFarmForm.community}
+                    onChange={(e) => setNewFarmForm({ ...newFarmForm, community: e.target.value })}
+                    className="w-full h-10 px-3 rounded-lg border border-[#c1c8c2] bg-white text-[#1a1c1c] focus:outline-none focus:border-[#012d1d]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#1a1c1c] mb-1">Land Tenure</label>
+                  <select
+                    value={newFarmForm.tenureType}
+                    onChange={(e) =>
+                      setNewFarmForm({ ...newFarmForm, tenureType: e.target.value as Farm['tenureType'] })
+                    }
+                    className="w-full h-10 px-2.5 rounded-lg border border-[#c1c8c2] bg-white text-[#1a1c1c] focus:outline-none focus:border-[#012d1d]"
+                  >
+                    {TENURE_OPTIONS.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#1a1c1c] mb-1">Irrigation Source</label>
+                  <select
+                    value={newFarmForm.irrigationType}
+                    onChange={(e) =>
+                      setNewFarmForm({
+                        ...newFarmForm,
+                        irrigationType: e.target.value as Farm['irrigationType'],
+                      })
+                    }
+                    className="w-full h-10 px-2.5 rounded-lg border border-[#c1c8c2] bg-white text-[#1a1c1c] focus:outline-none focus:border-[#012d1d]"
+                  >
+                    {IRRIGATION_OPTIONS.map((irr) => (
+                      <option key={irr} value={irr}>
+                        {irr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Primary Crops Selection */}
+              <div>
+                <label className="block font-bold text-[#1a1c1c] mb-1.5">
+                  Primary Crop(s) *
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {FARM_CROP_OPTIONS.map((crop) => {
+                    const selected = newFarmForm.primaryCrops.includes(crop);
+                    return (
+                      <button
+                        key={crop}
+                        type="button"
+                        onClick={() => handleToggleFarmCrop(crop)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-[#012d1d] text-white border-[#012d1d]'
+                            : 'bg-[#f9f9f9] text-[#414844] border-[#c1c8c2] hover:border-[#012d1d]'
+                        }`}
+                      >
+                        {crop}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Physical Geo-Location Coordinates */}
+              <div className="p-3.5 rounded-xl bg-[#f9f9f9] border border-[#e2e2e2] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-[#012d1d]">
+                      Physical Geo-Location Coordinates (Recommended for Regulators)
+                    </div>
+                    <p className="text-[11px] text-[#717973]">
+                      Provide GPS centroid coordinates to help state ADP regulators locate and verify your farm faster.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={gpsLoading}
+                    onClick={() => handleCaptureBrowserGps('new')}
+                    className="h-8 px-3 rounded-lg bg-[#e7f5e8] hover:bg-[#c1ecd4] border border-[#10b981]/40 text-[#012d1d] font-bold text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[15px]">my_location</span>
+                    <span>{gpsLoading ? 'Locating...' : 'Capture Current GPS'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#414844] mb-1">
+                      Latitude (e.g. 9.0765)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 9.0765"
+                      value={newFarmForm.latitude}
+                      onChange={(e) => setNewFarmForm({ ...newFarmForm, latitude: e.target.value })}
+                      className="w-full h-9 px-3 rounded-lg border border-[#c1c8c2] bg-white font-mono tabular-nums text-[#012d1d]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#414844] mb-1">
+                      Longitude (e.g. 7.3986)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 7.3986"
+                      value={newFarmForm.longitude}
+                      onChange={(e) => setNewFarmForm({ ...newFarmForm, longitude: e.target.value })}
+                      className="w-full h-9 px-3 rounded-lg border border-[#c1c8c2] bg-white font-mono tabular-nums text-[#012d1d]"
+                    />
+                  </div>
+                </div>
+
+                {gpsStatusMessage && (
+                  <p className="text-[11px] font-medium text-[#1b4332]">{gpsStatusMessage}</p>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#e2e2e2]">
+                <button
+                  type="button"
+                  onClick={() => setShowAddFarmModal(false)}
+                  className="h-10 px-4 rounded-xl text-xs font-bold text-[#414844] hover:bg-[#f3f3f3] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="h-10 px-5 rounded-xl bg-[#012d1d] hover:bg-[#1b4332] text-white font-heading font-bold text-xs cursor-pointer whitespace-nowrap"
+                >
+                  Submit Farm for Verification
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Update Farm Physical Geo-Coordinates Modal */}
+      {editingGpsFarm && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+          <div className="bg-white rounded-2xl border border-[#c1c8c2] max-w-md w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#e2e2e2]">
+              <div>
+                <h3 className="font-heading font-bold text-base text-[#012d1d]">
+                  Farm Geo-Location Coordinates
+                </h3>
+                <p className="text-xs text-[#717973] mt-0.5">
+                  {editingGpsFarm.name} ({editingGpsFarm.lga}, {editingGpsFarm.state})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingGpsFarm(null)}
+                aria-label="Close coordinates modal"
+                className="p-1 rounded-lg hover:bg-[#f3f3f3] text-[#717973] cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditedGps} className="space-y-3 text-xs">
+              <button
+                type="button"
+                disabled={editGpsLoading}
+                onClick={() => handleCaptureBrowserGps('edit')}
+                className="w-full h-9 px-3 rounded-lg bg-[#e7f5e8] hover:bg-[#c1ecd4] border border-[#10b981]/40 text-[#012d1d] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[16px]">my_location</span>
+                <span>{editGpsLoading ? 'Capturing Device GPS...' : 'Capture Current Device GPS'}</span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-bold text-[#1a1c1c] mb-1">Latitude *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. 9.1806"
+                    value={editLat}
+                    onChange={(e) => setEditLat(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-[#c1c8c2] font-mono tabular-nums text-[#012d1d]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-[#1a1c1c] mb-1">Longitude *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. 7.1794"
+                    value={editLng}
+                    onChange={(e) => setEditLng(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-[#c1c8c2] font-mono tabular-nums text-[#012d1d]"
+                  />
+                </div>
+              </div>
+
+              {editGpsNote && (
+                <p className="text-[11px] font-medium text-[#1b4332]">{editGpsNote}</p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#e2e2e2]">
+                <button
+                  type="button"
+                  onClick={() => setEditingGpsFarm(null)}
+                  className="h-9 px-4 rounded-lg text-xs font-bold text-[#414844] hover:bg-[#f3f3f3] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="h-9 px-4 rounded-lg bg-[#012d1d] hover:bg-[#1b4332] text-white font-bold text-xs cursor-pointer"
+                >
+                  Save Coordinates
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Floating Real-Time Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 p-4 bg-[#012d1d] text-[#c1ecd4] rounded-2xl border border-[#10b981] shadow-2xl flex items-center justify-between gap-4 animate-bounce">
+        <div className="fixed bottom-6 right-6 z-50 p-4 bg-[#012d1d] text-[#c1ecd4] rounded-2xl border border-[#10b981] shadow-xl flex items-center justify-between gap-4 transition-all duration-200">
           <div className="flex items-center gap-2.5 text-xs font-bold">
             <span className="material-symbols-outlined text-[20px] text-[#10b981]">verified</span>
             <span>{toastMessage}</span>
