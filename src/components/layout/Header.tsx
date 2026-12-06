@@ -16,7 +16,16 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
   const isSuperAdmin = role === 'super_admin';
   const isGovAdmin = role === 'gov_admin';
   const isInstAdmin = role === 'institutional_admin';
-  const isAdmin = isSuperAdmin || isGovAdmin || isInstAdmin;
+  const isSecretariat = role === 'fmafs_secretariat';
+  const isRegulator = role === 'statutory_regulator';
+  const isStateAdp = role === 'state_adp';
+  const isAdmin =
+    isSuperAdmin ||
+    isGovAdmin ||
+    isInstAdmin ||
+    isSecretariat ||
+    isRegulator ||
+    isStateAdp;
 
   return (
     <header className="sticky top-0 z-40 bg-[#f9f9f9] border-b border-[#c1c8c2] shadow-xs">

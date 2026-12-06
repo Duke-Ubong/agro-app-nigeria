@@ -27,9 +27,22 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
   const isSuperAdmin = role === 'super_admin';
   const isGovAdmin = role === 'gov_admin';
   const isInstAdmin = role === 'institutional_admin';
-  const isAdmin = isSuperAdmin || isGovAdmin || isInstAdmin;
+  const isSecretariat = role === 'fmafs_secretariat';
+  const isRegulator = role === 'statutory_regulator';
+  const isStateAdp = role === 'state_adp';
+  const isAdmin =
+    isSuperAdmin ||
+    isGovAdmin ||
+    isInstAdmin ||
+    isSecretariat ||
+    isRegulator ||
+    isStateAdp;
 
-  const roleInfo = ROLE_LABELS[role];
+  const roleInfo = ROLE_LABELS[role] || {
+    title: 'Executive',
+    subtitle: 'National Command',
+    icon: 'policy',
+  };
 
   const myOrdersCount = orders.filter(
     (o) => o.buyerId === user.id || o.sellerId === user.id || o.transporterId === user.id
@@ -90,13 +103,27 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
       case 'institutional_admin':
       case 'super_admin':
       case 'gov_admin':
+      case 'fmafs_secretariat':
+      case 'statutory_regulator':
+      case 'state_adp':
         return [
-          { id: 'admin', label: isInstAdmin ? 'ADP & Registry Hub' : 'Executive Portal', icon: 'admin_panel_settings', badge: isInstAdmin ? '36 States' : 'Admin' },
+          {
+            id: 'admin',
+            label: isSecretariat
+              ? 'JTWC Secretariat'
+              : isRegulator
+              ? 'Regulators Panel'
+              : isStateAdp
+              ? 'State ADP Hub'
+              : 'Command Center',
+            icon: 'admin_panel_settings',
+            badge: isRegulator ? '8 Agencies' : 'AGROW 2.2',
+          },
           { id: 'dashboard', label: 'Agro-Chain Analytics', icon: 'analytics', badge: '36 States' },
           { id: 'cold_chain', label: 'Cold-Chain Hub', icon: 'ac_unit' },
           { id: 'marketplace', label: 'Market Oversight', icon: 'policy', badge: `${listings.length}` },
           { id: 'wallet', label: 'Financial Audit', icon: 'account_balance_wallet' },
-          { id: 'profile', label: isInstAdmin ? 'Institutional Profile' : 'Admin Profile', icon: 'shield_person' },
+          { id: 'profile', label: 'Authority Profile', icon: 'shield_person' },
         ];
       default:
         return [

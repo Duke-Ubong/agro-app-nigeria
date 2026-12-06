@@ -6,7 +6,86 @@ export type UserRole =
   | 'transporter'
   | 'institutional_admin'
   | 'gov_admin'
-  | 'super_admin';
+  | 'super_admin'
+  | 'fmafs_secretariat'
+  | 'statutory_regulator'
+  | 'state_adp';
+
+export type StatutoryAgencyId =
+  | 'nimc'
+  | 'nitda'
+  | 'ndpc'
+  | 'nimet'
+  | 'nihsa'
+  | 'nasrda'
+  | 'arcn'
+  | 'boa';
+
+export interface AgrowTelemetryEvent {
+  id: string;
+  timestamp: string;
+  actorType: 'farmer' | 'cooperative' | 'buyer' | 'transporter' | 'supplier';
+  actorName: string;
+  state: string;
+  targetAgency: StatutoryAgencyId;
+  eventType: string;
+  summary: string;
+  metadata: Record<string, string | number | boolean>;
+  status: 'nominal' | 'flagged' | 'processed';
+}
+
+export interface JTWCMember {
+  seatNumber: number | string;
+  office: string;
+  delegateName: string;
+  roleAndContribution: string;
+  category: 'chair' | 'secretariat' | 'fmafs' | 'regulator' | 'state' | 'finance';
+  isVoting: boolean;
+  status: 'active' | 'alternate_designated' | 'observer';
+}
+
+export interface JTWCTaskTeam {
+  id: string;
+  number: number;
+  name: string;
+  leadAgency: string;
+  mandate: string;
+  output: string;
+  timeline: string;
+  status: 'active' | 'review' | 'completed';
+}
+
+export interface StateReadinessItem {
+  state: string;
+  zone: 'North-West' | 'North-East' | 'North-Central' | 'South-West' | 'South-East' | 'South-South';
+  overallScore: number;
+  status: 'ready' | 'remediation' | 'mobilising';
+  leadership: boolean;
+  staffing: boolean;
+  existingSystems: boolean;
+  fieldCapacity: boolean;
+  identityAccess: boolean;
+  equipment: boolean;
+  connectivity: boolean;
+  offlineTools: boolean;
+  safeguards: boolean;
+  grievances: boolean;
+  registeredFarmers: number;
+  verifiedFarmers: number;
+  pbc1Numerator: number;
+  pbc1Denominator: number;
+}
+
+export interface NineStandardsPackage {
+  id: string;
+  number: number;
+  title: string;
+  owner: string;
+  reviewer: string;
+  approvalRoute: string;
+  status: 'approved' | 'nitda_review' | 'in_draft';
+  description: string;
+}
 
 export type Language = 'en' | 'ha' | 'yo' | 'ig';
 

@@ -122,6 +122,9 @@ export const App: React.FC = () => {
       case 'institutional_admin':
       case 'gov_admin':
       case 'super_admin':
+      case 'fmafs_secretariat':
+      case 'statutory_regulator':
+      case 'state_adp':
         return <AdminPortal />;
       default:
         return <FarmerDashboard />;

@@ -58,34 +58,34 @@ const ROLE_OPTIONS = [
     pills: ['Waybill Tracking', 'Fleet Loads', 'Fast Transit']
   },
   {
-    id: 'gov_admin' as UserRole,
-    title: 'Gov Regulator Admin',
-    subtitle: 'FEDERAL MINISTRY (FMAFS)',
-    description: 'Monitor strategic grain reserves, food inflation corridors, national food buffer, and subsidies.',
+    id: 'fmafs_secretariat' as UserRole,
+    title: 'FMAFS / NPCO Secretariat',
+    subtitle: 'JTWC EXECUTIVE & WORLD BANK LIAISON',
+    description: 'Lead national digital agriculture coordination, 22-seat committee governance, 6 task teams, and World Bank milestone reporting.',
+    icon: 'account_balance',
+    iconBg: 'bg-[#e7f5e8]',
+    iconColor: 'text-[#063d28]',
+    pills: ['22-Seat JTWC', '6 Task Teams', 'World Bank PBC']
+  },
+  {
+    id: 'statutory_regulator' as UserRole,
+    title: 'Statutory Regulators Panel',
+    subtitle: 'NIMC • NITDA • NDPC • NIMET • NASRDA',
+    description: 'Exclusive statutory sub-dashboards with live telemetry streams: NIN deduplication, data protection consent, 9 standards, and weather radar.',
     icon: 'policy',
     iconBg: 'bg-[#e0f2fe]',
     iconColor: 'text-[#0369a1]',
-    pills: ['Grain Reserves', 'Price Corridor', 'Cadre Harmonisé']
+    pills: ['NIMC NIN Match', 'NDPC Privacy Logs', 'NiMet Radar']
   },
   {
-    id: 'institutional_admin' as UserRole,
-    title: 'Institutional Admin',
-    subtitle: 'FEDERAL PROGRAMME & STATE ADP',
-    description: 'Nationwide biometric input vouchers, extension agent dispatch, cooperative KYC & yield audits, and NIRSAL credit underwriting across 36 states + FCT.',
+    id: 'state_adp' as UserRole,
+    title: 'State ADP & NGF Delivery',
+    subtitle: '36 STATES + FCT FIELD REGISTRIES',
+    description: 'State readiness scorecards, enumerator supervision, offline batch sync, grievance redress, and PBC 1 verified farmer numerators.',
     icon: 'domain',
-    iconBg: 'bg-[#ede9fe]',
-    iconColor: 'text-[#6d28d9]',
-    pills: ['Input Vouchers', 'Extension Force', 'NIRSAL Credit']
-  },
-  {
-    id: 'super_admin' as UserRole,
-    title: 'System Administrator',
-    subtitle: 'PLATFORM GOVERNANCE',
-    description: 'Platform oversight, farmer identity verification, security logs, and national analytics.',
-    icon: 'admin_panel_settings',
-    iconBg: 'bg-[#fee2e2]',
-    iconColor: 'text-[#b91c1c]',
-    pills: ['Identity KYC', 'System Audit', 'API Governance']
+    iconBg: 'bg-[#fef3c7]',
+    iconColor: 'text-[#b45309]',
+    pills: ['10-Point Readiness', 'PBC 1 Numerator', 'Zonal Delegates']
   }
 ];
 
