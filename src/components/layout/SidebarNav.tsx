@@ -79,7 +79,6 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
         return [
           { id: 'dashboard', label: 'Procurement Hub', icon: 'dashboard' },
           { id: 'marketplace', label: 'Sourcing & Crops', icon: 'storefront', badge: `${listings.length}` },
-          { id: 'cold_chain', label: 'Cold-Chain Hub', icon: 'ac_unit' },
           { id: 'wallet', label: 'Escrow & Payments', icon: 'account_balance_wallet' },
           { id: 'orders', label: 'Supply Tracking', icon: 'local_shipping', badge: myOrdersCount > 0 ? `${myOrdersCount}` : undefined },
           { id: 'profile', label: 'Corporate Profile', icon: 'business' },
@@ -120,7 +119,6 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
             badge: isRegulator ? '8 Agencies' : 'AGROW 2.2',
           },
           { id: 'dashboard', label: 'Agro-Chain Analytics', icon: 'analytics', badge: '36 States' },
-          { id: 'cold_chain', label: 'Cold-Chain Hub', icon: 'ac_unit' },
           { id: 'marketplace', label: 'Market Oversight', icon: 'policy', badge: `${listings.length}` },
           { id: 'wallet', label: 'Financial Audit', icon: 'account_balance_wallet' },
           { id: 'profile', label: 'Authority Profile', icon: 'shield_person' },
@@ -318,29 +316,57 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
 
       {/* Clean Footer Primary Action */}
       <div className="pt-3 mt-2 border-t border-[#e2e2e2] space-y-2">
-        {isInstAdmin ? (
+        {isAdmin ? (
           <button
             type="button"
-            title={!isExpanded ? 'Open Farmer Registry' : undefined}
+            title={!isExpanded ? 'Command Center' : undefined}
             onClick={() => handleSelect('admin')}
             className={`w-full h-10 bg-[#012d1d] hover:bg-[#1b4332] text-white font-heading font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-[background-color,transform] duration-200 ease-out hover:scale-[1.02] active:scale-[0.98] cursor-pointer ${
               isExpanded ? 'px-3' : 'px-0'
             }`}
           >
             <span className="material-symbols-outlined text-[18px] shrink-0">badge</span>
-            {isExpanded && <span className="whitespace-nowrap">Farmer Registry</span>}
+            {isExpanded && <span className="whitespace-nowrap">National Registry</span>}
+          </button>
+        ) : role === 'buyer' ? (
+          <button
+            type="button"
+            title={!isExpanded ? 'Procure Produce' : undefined}
+            onClick={() => handleSelect('marketplace')}
+            className={`w-full h-10 bg-[#012d1d] hover:bg-[#1b4332] text-white font-heading font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-[background-color,transform] duration-200 ease-out hover:scale-[1.02] active:scale-[0.98] cursor-pointer ${
+              isExpanded ? 'px-3' : 'px-0'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[18px] shrink-0">storefront</span>
+            {isExpanded && <span className="whitespace-nowrap">Procure Produce</span>}
+          </button>
+        ) : role === 'transporter' ? (
+          <button
+            type="button"
+            title={!isExpanded ? 'Available Loads' : undefined}
+            onClick={() => handleSelect('orders')}
+            className={`w-full h-10 bg-[#012d1d] hover:bg-[#1b4332] text-white font-heading font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-[background-color,transform] duration-200 ease-out hover:scale-[1.02] active:scale-[0.98] cursor-pointer ${
+              isExpanded ? 'px-3' : 'px-0'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[18px] shrink-0">local_shipping</span>
+            {isExpanded && <span className="whitespace-nowrap">Dispatch Loads</span>}
           </button>
         ) : (
           <button
             type="button"
-            title={!isExpanded ? 'Sell Harvest (0% Fee)' : undefined}
+            title={!isExpanded ? (role === 'supplier' ? 'Post Input Product' : 'Sell Harvest (0% Fee)') : undefined}
             onClick={() => handleSelect('create_listing')}
             className={`w-full h-10 bg-[#012d1d] hover:bg-[#1b4332] text-white font-heading font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-[background-color,transform] duration-200 ease-out hover:scale-[1.02] active:scale-[0.98] cursor-pointer ${
               isExpanded ? 'px-3' : 'px-0'
             }`}
           >
             <span className="material-symbols-outlined text-[18px] shrink-0">add_circle</span>
-            {isExpanded && <span className="whitespace-nowrap">Sell Harvest</span>}
+            {isExpanded && (
+              <span className="whitespace-nowrap">
+                {role === 'supplier' ? 'Post Input' : 'Sell Harvest'}
+              </span>
+            )}
           </button>
         )}
 

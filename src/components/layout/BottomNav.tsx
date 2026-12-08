@@ -59,6 +59,9 @@ export const BottomNav: React.FC = () => {
       case 'institutional_admin':
       case 'super_admin':
       case 'gov_admin':
+      case 'fmafs_secretariat':
+      case 'statutory_regulator':
+      case 'state_adp':
         return [
           { id: 'admin', label: 'Portal', icon: 'admin_panel_settings', activeColor: 'bg-[#ba1a1a]' },
           { id: 'dashboard', label: 'Analytics', icon: 'analytics' },

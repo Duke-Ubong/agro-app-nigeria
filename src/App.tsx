@@ -193,7 +193,13 @@ export const App: React.FC = () => {
       case 'farmer_wallet':
         return <FarmerWalletView />;
       case 'cold_chain':
-        return <ColdChainView />;
+        return user.role === 'farmer' ||
+          user.role === 'cooperative' ||
+          user.role === 'transporter' ? (
+          <ColdChainView />
+        ) : (
+          renderDashboard()
+        );
       case 'admin':
         return <AdminPortal />;
       default:

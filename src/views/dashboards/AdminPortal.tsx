@@ -29,9 +29,6 @@ export const AdminPortal: React.FC = () => {
     auditLogs,
     broadcasts,
     addBroadcast,
-    listings,
-    orders,
-    loans,
     registryFarmers,
     farmerVouchers,
     resetDemoData,
@@ -39,7 +36,6 @@ export const AdminPortal: React.FC = () => {
 
   const isSuperAdmin = role === 'super_admin';
   const isGovAdmin = role === 'gov_admin';
-  const isInstAdmin = role === 'institutional_admin';
   const isSecretariat = role === 'fmafs_secretariat';
   const isRegulator = role === 'statutory_regulator';
   const isStateAdp = role === 'state_adp';
@@ -105,57 +101,45 @@ export const AdminPortal: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Top AGROW Component 2.2 National Command Header */}
-      <div className="bg-[#061811] text-white p-5 sm:p-6 rounded-2xl border border-white/10 shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="bg-[#10B981] text-[#041710] font-heading font-bold text-[10px] tracking-wider px-2 py-0.5 rounded uppercase">
+      <div className="relative bg-[#061811] text-white p-5 sm:p-6 rounded-2xl border border-white/10 shadow-sm flex flex-col gap-4">
+        <div className="min-w-0 sm:pr-48 space-y-2">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+            <span className="inline-flex items-center bg-[#10B981] text-[#041710] font-heading font-bold text-[10px] tracking-wider px-2.5 py-0.5 rounded uppercase whitespace-nowrap shrink-0">
               {roleBadgeTitle}
             </span>
-            <span className="text-xs text-[#9BB2A5]">
+            <span className="text-xs font-medium text-[#9BB2A5] leading-snug">
               Federal Ministry of Agriculture &amp; Food Security • AGROW Component 2.2
             </span>
           </div>
-          <h1 className="font-heading font-bold text-2xl sm:text-3xl text-white mt-1">
+          <h1 className="font-heading font-bold text-xl sm:text-2xl lg:text-[28px] leading-tight tracking-tight text-white">
             National Digital Agriculture Command Center
           </h1>
-          <p className="text-xs sm:text-sm text-[#C8D3CC] max-w-3xl mt-0.5">
+          <p className="text-xs sm:text-sm text-[#C8D3CC] max-w-3xl leading-relaxed">
             Operating under FMAFS stewardship and World Bank oversight. Coordinating 22-seat JTWC governance, 8 statutory regulatory bodies, and subnational delivery across 36 States + FCT.
           </p>
         </div>
 
-        <div className="flex flex-col items-start md:items-end gap-2 w-full md:w-auto shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              resetDemoData();
-              setDemoResetDone(true);
-              setTimeout(() => setDemoResetDone(false), 2000);
-            }}
-            className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[#C8D3CC] text-[11px] font-semibold border border-white/20 transition-colors cursor-pointer self-start md:self-end"
-          >
-            {demoResetDone ? 'Demo Baseline Restored ✓' : 'Reset Demo Data'}
-          </button>
-
+        <div className="w-full pt-3.5 border-t border-white/10 flex flex-col gap-2.5">
           {/* Institutional Navigation Tab Bar */}
-          <div className="flex bg-[#0A241A] p-1 rounded-xl text-xs font-heading font-bold text-[#9BB2A5] overflow-x-auto no-scrollbar max-w-full border border-white/10">
+          <div className="flex flex-wrap items-center gap-1.5 bg-[#0A241A] p-1.5 rounded-xl text-xs font-heading font-bold text-[#9BB2A5] w-full border border-white/10">
             <button
               onClick={() => setActiveTab('regulators')}
-              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                 activeTab === 'regulators'
                   ? 'bg-[#10B981] text-[#041710] shadow-sm'
-                  : 'hover:text-white'
+                  : 'hover:text-white hover:bg-white/5'
               }`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               <span>Statutory Regulators (8)</span>
             </button>
 
             <button
               onClick={() => setActiveTab('secretariat')}
-              className={`px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === 'secretariat'
                   ? 'bg-[#10B981] text-[#041710] shadow-sm'
-                  : 'hover:text-white'
+                  : 'hover:text-white hover:bg-white/5'
               }`}
             >
               <span>JTWC Secretariat</span>
@@ -163,10 +147,10 @@ export const AdminPortal: React.FC = () => {
 
             <button
               onClick={() => setActiveTab('state_readiness')}
-              className={`px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === 'state_readiness'
                   ? 'bg-[#10B981] text-[#041710] shadow-sm'
-                  : 'hover:text-white'
+                  : 'hover:text-white hover:bg-white/5'
               }`}
             >
               <span>State Readiness &amp; PBC 1</span>
@@ -174,10 +158,10 @@ export const AdminPortal: React.FC = () => {
 
             <button
               onClick={() => setActiveTab('overview')}
-              className={`px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === 'overview'
                   ? 'bg-[#10B981] text-[#041710] shadow-sm'
-                  : 'hover:text-white'
+                  : 'hover:text-white hover:bg-white/5'
               }`}
             >
               <span>Observatory</span>
@@ -185,10 +169,10 @@ export const AdminPortal: React.FC = () => {
 
             <button
               onClick={() => setActiveTab('registry')}
-              className={`px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer tabular-nums ${
                 activeTab === 'registry'
                   ? 'bg-[#10B981] text-[#041710] shadow-sm'
-                  : 'hover:text-white'
+                  : 'hover:text-white hover:bg-white/5'
               }`}
             >
               <span>Farmer Registry ({registryFarmers.length})</span>
@@ -196,10 +180,10 @@ export const AdminPortal: React.FC = () => {
 
             <button
               onClick={() => setActiveTab('subsidies')}
-              className={`px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer tabular-nums ${
                 activeTab === 'subsidies'
                   ? 'bg-[#10B981] text-[#041710] shadow-sm'
-                  : 'hover:text-white'
+                  : 'hover:text-white hover:bg-white/5'
               }`}
             >
               <span>Subsidies ({farmerVouchers.length})</span>
@@ -207,10 +191,10 @@ export const AdminPortal: React.FC = () => {
 
             <button
               onClick={() => setActiveTab('users')}
-              className={`px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer tabular-nums ${
                 activeTab === 'users'
                   ? 'bg-[#10B981] text-[#041710] shadow-sm'
-                  : 'hover:text-white'
+                  : 'hover:text-white hover:bg-white/5'
               }`}
             >
               <span>Participants ({usersList.length})</span>
@@ -218,10 +202,10 @@ export const AdminPortal: React.FC = () => {
 
             <button
               onClick={() => setActiveTab('broadcasts')}
-              className={`px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === 'broadcasts'
                   ? 'bg-[#10B981] text-[#041710] shadow-sm'
-                  : 'hover:text-white'
+                  : 'hover:text-white hover:bg-white/5'
               }`}
             >
               <span>Directives</span>
@@ -229,15 +213,27 @@ export const AdminPortal: React.FC = () => {
 
             <button
               onClick={() => setActiveTab('audit')}
-              className={`px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === 'audit'
                   ? 'bg-[#10B981] text-[#041710] shadow-sm'
-                  : 'hover:text-white'
+                  : 'hover:text-white hover:bg-white/5'
               }`}
             >
               <span>Audit Logs</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              resetDemoData();
+              setDemoResetDone(true);
+              setTimeout(() => setDemoResetDone(false), 2000);
+            }}
+            className="sm:absolute sm:top-5 sm:right-6 min-h-[36px] px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-[#E5ECE8] text-[11px] font-semibold border border-white/20 transition-colors cursor-pointer self-start whitespace-nowrap"
+          >
+            {demoResetDone ? 'Baseline State Restored ✓' : 'Restore Baseline State'}
+          </button>
         </div>
       </div>
 
@@ -338,7 +334,12 @@ export const AdminPortal: React.FC = () => {
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={() => updateUserStatus(u.id, u.verificationStatus === 'verified' ? 'pending' : 'verified')}
+                          onClick={() =>
+                            updateUserStatus(u.id, {
+                              verificationStatus:
+                                u.verificationStatus === 'verified' ? 'pending' : 'verified',
+                            })
+                          }
                           className="px-2.5 py-1 text-[11px] font-semibold rounded bg-[#F4F7F5] hover:bg-[#E7ECE8] text-[#061811] border border-[#DCE3DE] transition-colors cursor-pointer"
                         >
                           {u.verificationStatus === 'verified' ? 'Revoke' : 'Verify'}
@@ -488,14 +489,14 @@ export const AdminPortal: React.FC = () => {
                   <th className="p-3">Timestamp</th>
                   <th className="p-3">Actor</th>
                   <th className="p-3">Action Type</th>
-                  <th className="p-3">Entity &amp; Target</th>
+                  <th className="p-3">Role &amp; Origin IP</th>
                   <th className="p-3">Audit Details</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E0E6E1]">
                 {auditLogs.map((log) => (
                   <tr key={log.id} className="hover:bg-[#F9FAF9] transition-colors">
-                    <td className="p-3 font-mono text-[#5D6E65] whitespace-nowrap">
+                    <td className="p-3 font-mono text-[#5D6E65] whitespace-nowrap tabular-nums">
                       {new Date(log.timestamp).toLocaleString()}
                     </td>
                     <td className="p-3 font-semibold text-[#061811]">{log.actorName}</td>
@@ -504,7 +505,9 @@ export const AdminPortal: React.FC = () => {
                         {log.action}
                       </span>
                     </td>
-                    <td className="p-3 text-[#44544C]">{log.entityType} ({log.entityId})</td>
+                    <td className="p-3 text-[#44544C] font-mono tabular-nums">
+                      {log.actorRole.replace(/_/g, ' ')} • {log.ipAddress || '102.89.44.12'}
+                    </td>
                     <td className="p-3 text-[#55695E] max-w-xs truncate">{log.details}</td>
                   </tr>
                 ))}

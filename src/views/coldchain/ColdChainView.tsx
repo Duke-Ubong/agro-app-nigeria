@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useAuth } from '../../context/AuthContext';
 import {
   ColdStorageBooking,
   ColdStorageFacility,
@@ -11,6 +12,7 @@ import { SILO_DEPOTS } from '../../data/farmerData';
 type ColdTab = 'solar_pods' | 'cold_warehouses' | 'active_lots';
 
 export const ColdChainView: React.FC = () => {
+  const { role } = useAuth();
   const {
     coldFacilities,
     coldBookings,
@@ -345,8 +347,16 @@ export const ColdChainView: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setActiveView('produce_sales')}
-            className="h-10 px-4 rounded-xl border border-[#c1c8c2] bg-white text-[#012d1d] hover:bg-[#f3f3f3] text-xs font-bold font-heading flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            onClick={() =>
+              setActiveView(
+                role === 'cooperative'
+                  ? 'coop_aggregation'
+                  : role === 'transporter'
+                  ? 'orders'
+                  : 'produce_sales'
+              )
+            }
+            className="h-10 px-4 rounded-xl border border-[#c1c8c2] bg-white text-[#012d1d] hover:bg-[#f3f3f3] text-xs font-bold font-heading flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <span className="material-symbols-outlined text-[18px]">local_shipping</span>
             <span>Book Cold Van Pass</span>

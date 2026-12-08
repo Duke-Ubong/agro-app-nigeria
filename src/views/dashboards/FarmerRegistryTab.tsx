@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { CropGrowthStage, Farm, Farmer, VerificationStatus } from '../../types';
 import { NIGERIA_REGISTRY_LOCATIONS } from '../../data/farmerRegistryData';
+import { FarmPolygonSvg } from '../../components/common/FarmPolygonSvg';
 
 const COMMON_CROPS = [
   'White Maize',
@@ -1199,6 +1200,8 @@ export const FarmerRegistryTab: React.FC<FarmerRegistryTabProps> = ({
                             )}
                           </div>
                         </div>
+
+                        <FarmPolygonSvg farm={farm} compact />
 
                         {/* Regulator Per-Farm Vetting Controls */}
                         <div className="pt-2 border-t border-[#e2e2e2] flex flex-wrap items-center justify-between gap-2">

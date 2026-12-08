@@ -87,6 +87,31 @@ export interface NineStandardsPackage {
   description: string;
 }
 
+export interface LegacySystemBridge {
+  id: string;
+  acronym: string;
+  fullName: string;
+  custodian: string;
+  category: 'Core Registry' | 'Extension & Advisory' | 'Agricultural Finance' | 'Geospatial & Climate';
+  syncProtocol: string;
+  syncFrequency: string;
+  recordsSynced: number;
+  latencyMs: number;
+  status: 'connected' | 'sandbox_sync' | 'audit_pending';
+  sampleEndpoint: string;
+  sampleRequestJson: string;
+  sampleResponseJson: string;
+}
+
+export interface AnnexC1Deliverable {
+  id: string;
+  targetPeriod: string;
+  deliverable: string;
+  completionEvidence: string;
+  owner: string;
+  status: 'completed' | 'in_progress' | 'scheduled';
+}
+
 export type Language = 'en' | 'ha' | 'yo' | 'ig';
 
 export interface User {

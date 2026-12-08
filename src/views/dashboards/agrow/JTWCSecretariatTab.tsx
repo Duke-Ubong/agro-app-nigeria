@@ -1,10 +1,22 @@
 import React, { useState } from 'react';
-import { JTWC_22_MEMBERS, JTWC_6_TASK_TEAMS, NINE_STANDARDS_DOCUMENTS } from './telemetryData';
-import { JTWCMember, JTWCTaskTeam } from '../../../types';
+import {
+  ANNEX_C1_DELIVERABLES,
+  JTWC_22_MEMBERS,
+  JTWC_6_TASK_TEAMS,
+  NINE_STANDARDS_DOCUMENTS,
+} from './telemetryData';
+import {
+  AnnexC1Deliverable,
+  JTWCMember,
+  JTWCTaskTeam,
+  NineStandardsPackage,
+} from '../../../types';
 
 export const JTWCSecretariatTab: React.FC = () => {
   const [memberFilter, setMemberFilter] = useState<'all' | 'chair' | 'fmafs' | 'regulator' | 'state' | 'finance'>('all');
   const [selectedTaskTeam, setSelectedTaskTeam] = useState<string | null>(null);
+  const [deliverables, setDeliverables] = useState<AnnexC1Deliverable[]>(ANNEX_C1_DELIVERABLES);
+  const [standards, setStandards] = useState<NineStandardsPackage[]>(NINE_STANDARDS_DOCUMENTS);
 
   const [decisionLog, setDecisionLog] = useState<
     { id: string; date: string; title: string; proposedBy: string; approvalRoute: string; status: 'approved' | 'review' | 'pending' }[]
@@ -50,12 +62,41 @@ export const JTWCSecretariatTab: React.FC = () => {
   });
   const [showAddDecisionModal, setShowAddDecisionModal] = useState(false);
 
-  const filteredMembers = memberFilter === 'all'
-    ? JTWC_22_MEMBERS
-    : JTWC_22_MEMBERS.filter((m) => m.category === memberFilter);
+  const membersList: JTWCMember[] = JTWC_22_MEMBERS;
+  const taskTeamsList: JTWCTaskTeam[] = JTWC_6_TASK_TEAMS;
 
-  const votingMembersCount = JTWC_22_MEMBERS.filter((m) => m.isVoting).length;
-  const stateDelegatesCount = JTWC_22_MEMBERS.filter((m) => m.category === 'state').length;
+  const filteredMembers = memberFilter === 'all'
+    ? membersList
+    : membersList.filter((m) => m.category === memberFilter);
+
+  const stateDelegatesCount = membersList.filter((m) => m.category === 'state').length;
+
+  const handleEnactDecision = (id: string) => {
+    setDecisionLog((prev) =>
+      prev.map((d) => (d.id === id ? { ...d, status: 'approved' } : d))
+    );
+  };
+
+  const handleCycleDeliverableStatus = (id: string) => {
+    const order: AnnexC1Deliverable['status'][] = ['scheduled', 'in_progress', 'completed'];
+    setDeliverables((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const nextStatus = order[(order.indexOf(item.status) + 1) % order.length];
+        return { ...item, status: nextStatus };
+      })
+    );
+  };
+
+  const handleToggleStandardApproval = (id: string) => {
+    setStandards((prev) =>
+      prev.map((doc) =>
+        doc.id === id
+          ? { ...doc, status: doc.status === 'approved' ? 'nitda_review' : 'approved' }
+          : doc
+      )
+    );
+  };
 
   const handleAddDecision = (e: React.FormEvent) => {
     e.preventDefault();
@@ -165,10 +206,11 @@ export const JTWCSecretariatTab: React.FC = () => {
               phase: 'Phase 5',
               title: 'Expand & Sustain',
               time: 'Mid-Project',
+              status: 'Scheduled',
               desc: 'Scale to all 36 States + FCT, recurrent finance models, long-term stewardship handover.',
               active: false,
             },
-          ].map((p, idx) => (
+          ].map((p) => (
             <div
               key={p.phase}
               className={`p-3.5 rounded-xl border flex flex-col justify-between gap-2 ${
@@ -217,7 +259,7 @@ export const JTWCSecretariatTab: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {JTWC_6_TASK_TEAMS.map((tt) => {
+          {taskTeamsList.map((tt) => {
             const isSelected = selectedTaskTeam === tt.id;
             return (
               <div
@@ -388,11 +430,149 @@ export const JTWCSecretariatTab: React.FC = () => {
                 </div>
               </div>
 
-              <div className="shrink-0 font-mono text-xs text-[#059669] bg-[#F0FDF4] px-3 py-1 rounded border border-[#BBF7D0]">
-                Resolution Enacted
-              </div>
+              {dec.status === 'approved' ? (
+                <div className="shrink-0 font-mono text-xs text-[#059669] bg-[#F0FDF4] px-3 py-1.5 rounded border border-[#BBF7D0]">
+                  Resolution Enacted
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleEnactDecision(dec.id)}
+                  className="shrink-0 min-h-[38px] font-mono text-xs font-bold text-[#041710] bg-[#F2A611] hover:bg-[#D9910B] px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+                >
+                  Enact Resolution
+                </button>
+              )}
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* Nine Foundational Standards Packages (Annex B3.1) */}
+      <div className="bg-white rounded-2xl border border-[#DCE3DE] p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#E7ECE8]">
+          <div>
+            <h2 className="font-heading font-bold text-lg text-[#061811]">
+              Nine Foundational Standards Packages (Annex B3.1)
+            </h2>
+            <p className="text-xs text-[#5D6E65]">
+              Coordinated by JTWC Task Team 2 &amp; NITDA for adoption across all federal, state, and private integrators.
+            </p>
+          </div>
+          <span className="font-mono text-xs text-[#059669] bg-[#ECFDF5] px-2.5 py-1 rounded border border-[#A7F3D0] font-bold tabular-nums w-fit">
+            {standards.filter((s) => s.status === 'approved').length}/{standards.length} Adopted
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {standards.map((doc) => {
+            const approved = doc.status === 'approved';
+            return (
+              <div
+                key={doc.id}
+                className="p-3.5 rounded-xl border border-[#DCE3DE] bg-[#F9FAF9] flex flex-col justify-between gap-2.5"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-mono">
+                    <span className="font-bold text-[#059669]">STD-0{doc.number}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded font-bold uppercase text-[10px] ${
+                        approved
+                          ? 'bg-[#ECFDF5] text-[#059669]'
+                          : 'bg-[#FFFBEB] text-[#B45309]'
+                      }`}
+                    >
+                      {approved ? 'Adopted' : 'NITDA Review'}
+                    </span>
+                  </div>
+                  <div className="font-heading font-bold text-xs text-[#061811]">
+                    {doc.title}
+                  </div>
+                  <p className="text-[11px] text-[#55695E] leading-relaxed">
+                    {doc.description}
+                  </p>
+                </div>
+
+                <div className="pt-2 border-t border-[#E3E8E4] flex items-center justify-between gap-2 text-[10px]">
+                  <span className="text-[#5D6E65] truncate">
+                    <strong>Reviewer:</strong> {doc.reviewer}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleStandardApproval(doc.id)}
+                    className="shrink-0 px-2 py-1 rounded bg-white border border-[#DCE3DE] hover:border-[#059669] font-semibold text-[#061811] cursor-pointer"
+                  >
+                    {approved ? 'Reopen Review' : 'Adopt Package'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Annex C1 Deliverables & Timetable */}
+      <div className="bg-white rounded-2xl border border-[#DCE3DE] p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#E7ECE8]">
+          <div>
+            <h2 className="font-heading font-bold text-lg text-[#061811]">
+              Annex C1 Deliverables &amp; Operational Timetable
+            </h2>
+            <p className="text-xs text-[#5D6E65]">
+              Tracked milestones from JTWC inauguration through 36 States + FCT expansion and long-term stewardship.
+            </p>
+          </div>
+          <span className="font-mono text-xs text-[#061811] bg-[#F2F5F3] px-2.5 py-1 rounded font-bold tabular-nums w-fit">
+            {deliverables.filter((d) => d.status === 'completed').length}/{deliverables.length} Completed
+          </span>
+        </div>
+
+        <div className="border border-[#E0E6E1] rounded-xl overflow-hidden overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-[#F8FAF8] border-b border-[#E0E6E1] text-[#55695E]">
+                <th className="py-2.5 px-3.5 font-bold">Target Window</th>
+                <th className="py-2.5 px-3.5 font-bold">Deliverable</th>
+                <th className="py-2.5 px-3.5 font-bold">Live System Evidence</th>
+                <th className="py-2.5 px-3.5 font-bold">Owner</th>
+                <th className="py-2.5 px-3.5 font-bold text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E0E6E1]">
+              {deliverables.map((item) => (
+                <tr key={item.id} className="hover:bg-[#F9FAF9] transition-colors">
+                  <td className="py-2.5 px-3.5 font-mono font-semibold text-[#061811] whitespace-nowrap">
+                    {item.targetPeriod}
+                  </td>
+                  <td className="py-2.5 px-3.5 font-medium text-[#1E2922] max-w-xs">
+                    {item.deliverable}
+                  </td>
+                  <td className="py-2.5 px-3.5 text-[#55695E] max-w-xs">
+                    {item.completionEvidence}
+                  </td>
+                  <td className="py-2.5 px-3.5 text-[#44544C] whitespace-nowrap">
+                    {item.owner}
+                  </td>
+                  <td className="py-2.5 px-3.5 text-right">
+                    <button
+                      type="button"
+                      onClick={() => handleCycleDeliverableStatus(item.id)}
+                      title="Click to update milestone status"
+                      className={`px-2.5 py-1 rounded font-mono font-bold text-[10px] uppercase cursor-pointer transition-colors ${
+                        item.status === 'completed'
+                          ? 'bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]'
+                          : item.status === 'in_progress'
+                          ? 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]'
+                          : 'bg-[#F3F4F6] text-[#4B5563] border border-[#E5E7EB]'
+                      }`}
+                    >
+                      {item.status.replace('_', ' ')}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
 

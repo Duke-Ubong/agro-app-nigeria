@@ -29,6 +29,8 @@ import {
   FarmerVoucherRecord,
   ColdStorageFacility,
   ColdStorageBooking,
+  AgrowTelemetryEvent,
+  StatutoryAgencyId,
 } from '../types';
 import {
   INITIAL_LISTINGS,
@@ -65,6 +67,7 @@ import {
   INITIAL_COLD_BOOKINGS,
   getCropColdProfile,
 } from '../data/coldChainData';
+import { INITIAL_TELEMETRY_EVENTS } from '../views/dashboards/agrow/telemetryData';
 
 const DEMO_STORAGE_KEY = 'agroapp_registry_demo_v2';
 
@@ -81,6 +84,8 @@ interface PersistedDemoState {
   auditLogs?: AuditLog[];
   coldFacilities?: ColdStorageFacility[];
   coldBookings?: ColdStorageBooking[];
+  telemetryEvents?: AgrowTelemetryEvent[];
+  revokedConsentTokens?: Record<string, boolean>;
 }
 
 function loadPersistedDemoState(): PersistedDemoState | null {
@@ -312,6 +317,20 @@ interface AppContextType {
     transporterId?: string
   ) => { ok: boolean; pass?: FarmerDeliveryPass; error?: string };
   toggleFacilitySensorAlert: (facilityId: string, simulateBreach?: boolean) => void;
+  // AGROW Component 2.2 Live Telemetry & NDPC Privacy Governance
+  telemetryEvents: AgrowTelemetryEvent[];
+  emitTelemetryEvent: (event: {
+    actorType: AgrowTelemetryEvent['actorType'];
+    actorName: string;
+    state: string;
+    targetAgency: StatutoryAgencyId;
+    eventType: string;
+    summary: string;
+    metadata?: Record<string, string | number | boolean>;
+    status?: AgrowTelemetryEvent['status'];
+  }) => void;
+  revokedConsentTokens: Record<string, boolean>;
+  toggleConsentTokenRevocation: (tokenId: string, partyName: string, note?: string) => void;
   resetDemoData: () => void;
 }
 
@@ -394,6 +413,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [coldBookings, setColdBookings] = useState<ColdStorageBooking[]>(
     () => persistedSnapshot?.coldBookings || INITIAL_COLD_BOOKINGS
   );
+  const [telemetryEvents, setTelemetryEvents] = useState<AgrowTelemetryEvent[]>(
+    () => persistedSnapshot?.telemetryEvents || INITIAL_TELEMETRY_EVENTS
+  );
+  const [revokedConsentTokens, setRevokedConsentTokens] = useState<Record<string, boolean>>(
+    () => persistedSnapshot?.revokedConsentTokens || {}
+  );
 
   useEffect(() => {
     try {
@@ -411,6 +436,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         auditLogs,
         coldFacilities,
         coldBookings,
+        telemetryEvents,
+        revokedConsentTokens,
       };
       window.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(payload));
     } catch (e) {
@@ -428,7 +455,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     auditLogs,
     coldFacilities,
     coldBookings,
+    telemetryEvents,
+    revokedConsentTokens,
   ]);
+
+  const emitTelemetryEvent: AppContextType['emitTelemetryEvent'] = (event) => {
+    const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const formattedState = event.state.includes('State') || event.state.includes('FCT') ? event.state : `${event.state} State`;
+    const newEvent: AgrowTelemetryEvent = {
+      id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: nowTime,
+      actorType: event.actorType,
+      actorName: event.actorName,
+      state: formattedState,
+      targetAgency: event.targetAgency,
+      eventType: event.eventType,
+      summary: event.summary,
+      metadata: event.metadata || {},
+      status: event.status || 'nominal',
+    };
+    setTelemetryEvents((prev) => [newEvent, ...prev.slice(0, 59)]);
+  };
+
+  const toggleConsentTokenRevocation: AppContextType['toggleConsentTokenRevocation'] = (
+    tokenId,
+    partyName,
+    note
+  ) => {
+    const currentlyRevoked = Boolean(revokedConsentTokens[tokenId]);
+    const nextRevoked = !currentlyRevoked;
+    setRevokedConsentTokens((prev) => ({
+      ...prev,
+      [tokenId]: nextRevoked,
+    }));
+    addAuditLog(
+      'NDPC Privacy Compliance Desk',
+      'statutory_regulator',
+      nextRevoked ? 'REVOKE_CONSENT_TOKEN' : 'RESTORE_CONSENT_TOKEN',
+      `${nextRevoked ? 'Revoked' : 'Restored'} access token ${tokenId} for ${partyName}${note ? ` — ${note}` : ''}`
+    );
+    emitTelemetryEvent({
+      actorType: 'buyer',
+      actorName: partyName,
+      state: 'FCT Abuja',
+      targetAgency: 'ndpc',
+      eventType: nextRevoked ? 'CONSENT_TOKEN_REVOKED' : 'CONSENT_TOKEN_RESTORED',
+      summary: `${nextRevoked ? 'Access suspended' : 'Purpose-bound access restored'} for ${partyName} (${tokenId}) under NDPA Section 24.`,
+      metadata: { tokenId, status: nextRevoked ? 'REVOKED' : 'ACTIVE' },
+      status: nextRevoked ? 'flagged' : 'nominal',
+    });
+  };
 
   const addListing = (listingData: any) => {
     const newListing: Listing = {
@@ -506,6 +582,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     addAuditLog(buyer.name, buyer.role, 'CREATE_ORDER', `Created order #${newOrder.id} for ₦${totalPrice.toLocaleString()}`);
+    emitTelemetryEvent({
+      actorType: 'buyer',
+      actorName: buyer.companyName || buyer.name,
+      state: newOrder.originState,
+      targetAgency: 'boa',
+      eventType: 'ESCROW_HOLD_CREATED',
+      summary: `Escrow hold of ₦${totalPrice.toLocaleString()} initialized for ${quantity} ${listing.unit} of ${listing.title} (#${newOrder.id}).`,
+      metadata: { orderId: newOrder.id, amountNaira: totalPrice },
+      status: 'nominal',
+    });
+    emitTelemetryEvent({
+      actorType: 'buyer',
+      actorName: buyer.companyName || buyer.name,
+      state: newOrder.destinationState,
+      targetAgency: 'ndpc',
+      eventType: 'CONSENTED_DATA_QUERY',
+      summary: `Accessed purpose-bound harvest & seller dispatch record for #${newOrder.id} under NDPA commercial scope.`,
+      metadata: { orderId: newOrder.id, scope: 'Commercial Offtake' },
+      status: 'nominal',
+    });
   };
 
   const addOrder = (newOrder: Order) => {
@@ -526,6 +622,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           description: `Escrow payment released for Order #${order.id}`,
           category: 'Produce Sale',
           status: 'completed',
+        });
+        emitTelemetryEvent({
+          actorType: 'buyer',
+          actorName: order.buyerName,
+          state: order.originState,
+          targetAgency: 'boa',
+          eventType: 'ESCROW_PAYOUT_RELEASE',
+          summary: `Released ₦${order.totalPrice.toLocaleString()} escrow settlement to ${order.sellerName} for #${order.id}.`,
+          metadata: { orderId: order.id, amountNaira: order.totalPrice },
+          status: 'nominal',
         });
       }
       addAuditLog('System / User', 'gov_admin', 'UPDATE_ORDER', `Order #${orderId} status changed to ${status}`);
@@ -597,6 +703,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'APPLY_LOAN',
       `Applied for credit of ₦${newLoan.amount.toLocaleString()}`
     );
+    emitTelemetryEvent({
+      actorType: newLoan.applicantRole === 'cooperative' ? 'cooperative' : 'farmer',
+      actorName: newLoan.applicantName,
+      state: newLoan.applicantState,
+      targetAgency: 'boa',
+      eventType: 'CREDIT_APPLICATION_QUEUED',
+      summary: `Submitted ₦${newLoan.amount.toLocaleString()} seasonal input/working-capital loan (${newLoan.purpose}).`,
+      metadata: { loanId: newLoan.id, amountNaira: newLoan.amount },
+      status: 'nominal',
+    });
+    emitTelemetryEvent({
+      actorType: 'buyer',
+      actorName: 'BOA / NADF Credit Desk',
+      state: newLoan.applicantState,
+      targetAgency: 'ndpc',
+      eventType: 'CREDIT_UNDERWRITING_LOOKUP',
+      summary: `Queried consented farm tenure & harvest history for Loan #${newLoan.id} (${newLoan.applicantName}).`,
+      metadata: { loanId: newLoan.id, scope: 'Credit Underwriting' },
+      status: 'nominal',
+    });
   };
 
   const updateLoanStatus = (loanId: string, status: LoanApplication['status']) => {
@@ -737,6 +863,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         intakeData.passCode ? ` (Pass ${intakeData.passCode})` : ''
       }`
     );
+    emitTelemetryEvent({
+      actorType: 'cooperative',
+      actorName: intakeData.clusterName || intakeData.warehouseLocation,
+      state: 'Ogun State',
+      targetAgency: 'boa',
+      eventType: 'EWR_COLLATERAL_ISSUED',
+      summary: `Issued ${newIntake.receiptNumber} for ${intakeData.netWeightMT} MT ${intakeData.crop} valued at ₦${intakeData.totalValuationNaira.toLocaleString()}.`,
+      metadata: { receiptNumber: newIntake.receiptNumber, netWeightMT: intakeData.netWeightMT },
+      status: 'nominal',
+    });
     return newIntake;
   };
 
@@ -849,6 +985,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setFarmPlots((prev) => [newPlot, ...prev]);
     addAuditLog('Farmer', 'farmer', 'ADD_FARM_PLOT', `Registered plot ${newPlot.name} (${newPlot.hectares} Ha)`);
+    emitTelemetryEvent({
+      actorType: 'farmer',
+      actorName: 'Active Portal Smallholder',
+      state: 'Kaduna State',
+      targetAgency: 'arcn',
+      eventType: 'PLOT_AGRONOMY_REGISTERED',
+      summary: `Logged new ${newPlot.hectares} Ha plot (${newPlot.crop} • ${newPlot.growthStage}) into crop surveillance ledger.`,
+      metadata: { crop: newPlot.crop, hectares: newPlot.hectares },
+      status: 'nominal',
+    });
   };
 
   const updateFarmPlotStage = (plotId: string, stage: CropGrowthStage) => {
@@ -887,6 +1033,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         passData.originFarmName || 'Registered Farm'
       }`
     );
+    emitTelemetryEvent({
+      actorType: 'farmer',
+      actorName: passData.farmerName,
+      state: passData.originState || 'Kaduna',
+      targetAgency: 'nihsa',
+      eventType: 'HAULAGE_CORRIDOR_REGISTERED',
+      summary: `Dispatched ${passData.estimatedWeightMT} MT ${passData.crop} corridor (${newPass.passCode}) from ${passData.originLga || passData.originState} toward ${passData.warehouseLocation}.`,
+      metadata: { passCode: newPass.passCode, tonnageMT: passData.estimatedWeightMT },
+      status: 'nominal',
+    });
     return newPass;
   };
 
@@ -933,6 +1089,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'CLAIM_DELIVERY_PASS',
       `Claimed farm pickup ${targetPass.passCode} (${targetPass.estimatedWeightMT} MT ${targetPass.crop}) with plate ${transporter.licensePlate}`
     );
+    emitTelemetryEvent({
+      actorType: 'transporter',
+      actorName: transporter.companyName,
+      state: targetPass.originState || 'Kaduna',
+      targetAgency: 'nihsa',
+      eventType: 'TRANSPORTER_CORRIDOR_CLAIMED',
+      summary: `Fleet vehicle ${transporter.licensePlate} claimed pickup ${targetPass.passCode}; hydrological flood corridor screen cleared.`,
+      metadata: { passCode: targetPass.passCode, plate: transporter.licensePlate },
+      status: 'nominal',
+    });
     return { ok: true };
   };
 
@@ -985,6 +1151,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'DELIVERY_PASS_MILESTONE',
       `Pass ${targetPass.passCode} updated to ${nextStatus.replace(/_/g, ' ')}`
     );
+    emitTelemetryEvent({
+      actorType: targetPass.assignmentMode === 'self_haul' ? 'farmer' : 'transporter',
+      actorName: targetPass.transporterName || targetPass.farmerName,
+      state: targetPass.originState || 'Kaduna',
+      targetAgency: 'nihsa',
+      eventType: 'HAULAGE_MILESTONE_TELEMETRY',
+      summary: `Pass ${targetPass.passCode} transitioned to ${nextStatus.replace(/_/g, ' ')} on corridor to ${targetPass.warehouseLocation}.`,
+      metadata: { passCode: targetPass.passCode, stage: nextStatus },
+      status: 'nominal',
+    });
     return { ok: true };
   };
 
@@ -1079,6 +1255,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'FARMER_VERIFICATION_UPDATED',
       `Set ${targetFarmer?.fullName || farmerId} (${targetFarmer?.farmerCode || farmerId}) to ${status}${note ? ` — ${note}` : ''}`
     );
+    emitTelemetryEvent({
+      actorType: 'farmer',
+      actorName: targetFarmer?.fullName || farmerId,
+      state: targetFarmer?.state || 'Kaduna',
+      targetAgency: 'nimc',
+      eventType: status === 'Verified' ? 'NIN_VERIFY_SUCCESS' : 'NIN_TRIAGE_UPDATED',
+      summary: `${targetFarmer?.fullName || farmerId} identity status updated to ${status} by ${verifierName}.`,
+      metadata: { farmerCode: targetFarmer?.farmerCode || farmerId, status },
+      status: status === 'Unverified' ? 'flagged' : 'nominal',
+    });
   };
 
   const registerFarmerWithFarm: AppContextType['registerFarmerWithFarm'] = (payload) => {
@@ -1156,6 +1342,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'REGISTER_FARMER_FARM',
       `Registered ${newFarmer.fullName} (${newFarmer.farmerCode}) with ${initialFarm.sizeHectares} Ha in ${newFarmer.lga}, ${newFarmer.state}`
     );
+    emitTelemetryEvent({
+      actorType: 'farmer',
+      actorName: newFarmer.fullName,
+      state: newFarmer.state,
+      targetAgency: 'nimc',
+      eventType: 'NIN_ENROLMENT_SUBMITTED',
+      summary: `Registered ${newFarmer.fullName} (${newFarmer.farmerCode}) with ${initialFarm.sizeHectares} Ha in ${newFarmer.lga}; status: ${newFarmer.verificationStatus}.`,
+      metadata: { farmerCode: newFarmer.farmerCode, ninMasked: `${newFarmer.nin.slice(0, 4)}***${newFarmer.nin.slice(-4)}` },
+      status: newFarmer.verificationStatus === 'Unverified' ? 'flagged' : 'nominal',
+    });
+    emitTelemetryEvent({
+      actorType: 'farmer',
+      actorName: newFarmer.fullName,
+      state: newFarmer.state,
+      targetAgency: 'ndpc',
+      eventType: 'PRIVACY_NOTICE_CONSENT_LOGGED',
+      summary: `Captured NDPA Section 24 enrollment consent notice for ${newFarmer.farmerCode} (${newFarmer.state}).`,
+      metadata: { farmerCode: newFarmer.farmerCode, scope: 'Registry & Extension' },
+      status: 'nominal',
+    });
     return newFarmer;
   };
 
@@ -1217,6 +1423,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         newFarm.coordinatesLabel ? ` · GPS ${newFarm.coordinatesLabel}` : ''
       }) pending verification.`
     );
+    emitTelemetryEvent({
+      actorType: 'farmer',
+      actorName: targetFarmer.fullName,
+      state: newFarm.state,
+      targetAgency: 'nasrda',
+      eventType: 'FARM_POLYGON_SUBMITTED',
+      summary: `Submitted ${newFarm.sizeHectares} Ha parcel (${newFarm.farmCode}) in ${newFarm.lga}, ${newFarm.state} for NASRDA boundary verification.`,
+      metadata: { farmCode: newFarm.farmCode, hectares: newFarm.sizeHectares },
+      status: 'nominal',
+    });
     return newFarm;
   };
 
@@ -1249,6 +1465,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         'UPDATE_FARM_COORDINATES',
         `Submitted geo-coordinates (${cleanCoords}) for ${targetFarm.name} (${targetFarm.farmCode}) for regulator review.`
       );
+      emitTelemetryEvent({
+        actorType: 'farmer',
+        actorName: targetFarmer.fullName,
+        state: targetFarm.state,
+        targetAgency: 'nasrda',
+        eventType: 'GPS_COORDINATES_UPDATED',
+        summary: `Updated parcel centroid (${cleanCoords}) for ${targetFarm.farmCode} (${targetFarm.sizeHectares} Ha).`,
+        metadata: { farmCode: targetFarm.farmCode, coordinates: cleanCoords },
+        status: 'nominal',
+      });
     }
   };
 
@@ -1284,6 +1510,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         'FARM_VERIFICATION_UPDATED',
         `Set parcel "${targetFarm.name}" (${targetFarm.farmCode}) belonging to ${targetFarmer.fullName} to ${status}.`
       );
+      emitTelemetryEvent({
+        actorType: 'farmer',
+        actorName: targetFarmer.fullName,
+        state: targetFarm.state,
+        targetAgency: 'nasrda',
+        eventType: 'PARCEL_BOUNDARY_AUDIT',
+        summary: `NASRDA / ADP boundary status for ${targetFarm.farmCode} set to ${status} by ${verifierName}.`,
+        metadata: { farmCode: targetFarm.farmCode, status },
+        status: status === 'Unverified' ? 'flagged' : 'nominal',
+      });
     }
   };
 
@@ -1345,6 +1581,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'ADD_FARM_PLOT',
       `Subdivided ${newPlot.areaHectares} Ha plot "${newPlot.name}" (${newPlot.crop}) on ${targetFarm.farmCode} for ${targetFarmer.fullName}`
     );
+    emitTelemetryEvent({
+      actorType: 'farmer',
+      actorName: targetFarmer.fullName,
+      state: targetFarm.state,
+      targetAgency: 'arcn',
+      eventType: 'SUBDIVIDED_PLOT_LOGGED',
+      summary: `Subdivided ${newPlot.areaHectares} Ha plot (${newPlot.crop} · ${newPlot.variety}) on ${targetFarm.farmCode}.`,
+      metadata: { plotCode: newPlot.plotCode, crop: newPlot.crop, hectares: newPlot.areaHectares },
+      status: 'nominal',
+    });
 
     return { ok: true };
   };
@@ -1468,6 +1714,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'ISSUE_SUBSIDY_VOUCHER',
       `Issued ${issuedRecord.voucherCode} (${boundedUnits} ${tranche.unit}s of ${tranche.inputItem}) to ${farmer.fullName} [${farmer.verificationStatus}]`
     );
+    emitTelemetryEvent({
+      actorType: 'supplier',
+      actorName: tranche.agroDealerName,
+      state: farmer.state,
+      targetAgency: 'nitda',
+      eventType: 'SUBSIDY_VOUCHER_API_SYNC',
+      summary: `Issued voucher ${issuedRecord.voucherCode} (${boundedUnits} ${tranche.unit}s) to ${farmer.fullName}; OpenAPI 3.1 payload validated.`,
+      metadata: { voucherCode: issuedRecord.voucherCode, units: boundedUnits },
+      status: 'nominal',
+    });
+    emitTelemetryEvent({
+      actorType: 'supplier',
+      actorName: tranche.agroDealerName,
+      state: farmer.state,
+      targetAgency: 'boa',
+      eventType: 'NADF_VOUCHER_COMMITMENT',
+      summary: `NADF subsidy commitment of ₦${issuedRecord.subsidizedCostNaira.toLocaleString()} logged for ${issuedRecord.voucherCode}.`,
+      metadata: { voucherCode: issuedRecord.voucherCode, costNaira: issuedRecord.subsidizedCostNaira },
+      status: 'nominal',
+    });
 
     return {
       ok: true,
@@ -1506,6 +1772,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'REDEEM_SUBSIDY_VOUCHER',
       `Redeemed ${target.voucherCode} (${target.allocatedUnits} ${target.unit}s) for ${target.farmerName}`
     );
+    emitTelemetryEvent({
+      actorType: 'supplier',
+      actorName: target.agroDealerName,
+      state: target.state,
+      targetAgency: 'nitda',
+      eventType: 'POS_VOUCHER_REDEMPTION_API',
+      summary: `Redeemed ${target.voucherCode} (${target.allocatedUnits} ${target.unit}s) via biometric agro-dealer gateway.`,
+      metadata: { voucherCode: target.voucherCode, units: target.allocatedUnits, latencyMs: 62 },
+      status: 'nominal',
+    });
   };
 
   const bookSolarColdRoom: AppContextType['bookSolarColdRoom'] = (payload) => {
@@ -1573,6 +1849,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'BOOK_SOLAR_COLD_ROOM',
       `Reserved ${payload.crateCount} crates (${weightMT} MT ${payload.crop}) at ${facility.name} (${newBooking.bookingCode})`
     );
+    emitTelemetryEvent({
+      actorType: 'farmer',
+      actorName: payload.farmerName,
+      state: facility.state,
+      targetAgency: 'arcn',
+      eventType: 'COLD_POD_PRESERVATION_LOG',
+      summary: `Preserved ${payload.crateCount} crates (${weightMT} MT ${payload.crop}) in ${facility.name} at ${chamber.currentTempC}°C.`,
+      metadata: { bookingCode: newBooking.bookingCode, weightMT, tempC: chamber.currentTempC },
+      status: 'nominal',
+    });
     return { ok: true, booking: newBooking };
   };
 
@@ -1740,6 +2026,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'ISSUE_COLD_EWR',
       `Consolidated ${payload.crateCount} crates (${payload.weightMT} MT ${payload.crop}) into ${warehouse.name}; issued ${coldEwrNumber}`
     );
+    emitTelemetryEvent({
+      actorType: 'cooperative',
+      actorName: warehouse.operatorName,
+      state: warehouse.state,
+      targetAgency: 'boa',
+      eventType: 'COLD_EWR_COLLATERAL_ISSUED',
+      summary: `Issued Cold Electronic Warehouse Receipt ${coldEwrNumber} for ${payload.weightMT} MT ${payload.crop} (${warehouse.name}).`,
+      metadata: { coldEwrNumber, weightMT: payload.weightMT },
+      status: 'nominal',
+    });
 
     return { ok: true, intake, coldEwrNumber };
   };
@@ -1886,6 +2182,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setWarehouseIntakes(INITIAL_WAREHOUSE_INTAKES);
     setColdFacilities(INITIAL_COLD_FACILITIES);
     setColdBookings(INITIAL_COLD_BOOKINGS);
+    setTelemetryEvents(INITIAL_TELEMETRY_EVENTS);
+    setRevokedConsentTokens({});
     setAuditLogs([
       {
         id: `log_${Date.now().toString().slice(-4)}`,
@@ -1998,6 +2296,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         consolidateColdWarehouseIntake,
         bookColdVanFromStorage,
         toggleFacilitySensorAlert,
+        telemetryEvents,
+        emitTelemetryEvent,
+        revokedConsentTokens,
+        toggleConsentTokenRevocation,
         resetDemoData,
       }}
     >

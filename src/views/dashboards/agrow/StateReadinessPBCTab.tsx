@@ -107,8 +107,8 @@ export const StateReadinessPBCTab: React.FC = () => {
           <div className="font-heading font-bold text-xl sm:text-2xl text-[#061811] tabular-nums">
             {totalVerified.toLocaleString()}
           </div>
-          <div className="text-[11px] font-medium text-[#059669]">
-            {Math.round((totalVerified / totalRegistered) * 100)}% NIN Match Rate
+          <div className="text-[11px] font-medium text-[#059669] tabular-nums">
+            {Math.round((totalVerified / (totalRegistered || 1)) * 100)}% NIN Match Rate
           </div>
         </div>
 
@@ -263,7 +263,7 @@ export const StateReadinessPBCTab: React.FC = () => {
               10-Point Institutional Readiness Criteria (Annex B4.1)
             </div>
             <p className="text-[11px] text-[#6B7280]">
-              Click any criterion to simulate State ADP field updates and recalculate readiness scores.
+              Toggle any criterion to record State ADP field verification updates and recalculate readiness scores.
             </p>
 
             <div className="space-y-1.5 pt-1">
