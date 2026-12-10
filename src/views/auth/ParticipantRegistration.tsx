@@ -4,6 +4,7 @@ import { NIGERIA_REGISTRY_LOCATIONS } from '../../data/farmerRegistryData';
 import { formatCoordinatePair } from '../../utils/geo';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
+import { AgroAppLogo } from '../../components/common/AgroAppLogo';
 
 interface ParticipantRegistrationProps {
   initialRole: NonGovParticipantRole;
@@ -398,14 +399,7 @@ export const ParticipantRegistration: React.FC<ParticipantRegistrationProps> = (
               <span>{step === 2 ? 'Edit Profile & NIN' : 'All Roles'}</span>
             </button>
 
-            <div className="flex items-center gap-1.5">
-              <div className="w-5 h-6 bg-[#063d28] rounded-bl-full rounded-br-full rounded-tr-full flex items-center justify-center relative overflow-hidden">
-                <span className="material-symbols-outlined text-[#f2a611] text-[12px] absolute">emoji_nature</span>
-              </div>
-              <span className="font-heading font-black text-lg text-[#012d1d] tracking-tight">
-                Agro<span className="text-[#f2a611]">App</span>
-              </span>
-            </div>
+            <AgroAppLogo variant="light" size="md" />
 
             <button
               type="button"

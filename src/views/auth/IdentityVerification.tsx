@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
+import { AgroAppLogo } from '../../components/common/AgroAppLogo';
 
 interface IdentityVerificationProps {
   onComplete: () => void;
@@ -139,12 +140,12 @@ export const IdentityVerification: React.FC<IdentityVerificationProps> = ({ onCo
 
   return (
     <div className="min-h-screen bg-[#f9f9f9] flex flex-col justify-between p-4 sm:p-6 max-w-2xl mx-auto">
-      <div className="flex items-center justify-between pb-4 border-b border-[#c1c8c2]">
-        <h1 className="font-heading font-bold text-lg text-[#012d1d]">NIN &amp; SMS OTP Verification</h1>
+      <div className="flex items-center justify-between gap-3 pb-4 border-b border-[#c1c8c2]">
+        <AgroAppLogo variant="light" size="sm" subtitle="NIN & SMS OTP Verification" />
         <button
           type="button"
           onClick={onSkip}
-          className="text-xs font-bold text-[#717973] hover:text-[#012d1d] hover:underline cursor-pointer"
+          className="text-xs font-bold text-[#717973] hover:text-[#012d1d] hover:underline cursor-pointer shrink-0"
         >
           Back to Dashboard →
         </button>

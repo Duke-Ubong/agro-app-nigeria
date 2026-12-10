@@ -4,7 +4,7 @@ import { useApp } from '../../context/AppContext';
 import { getUserInitials } from '../../utils/initials';
 
 export const ProfileView: React.FC = () => {
-  const { user, logout, setRole } = useAuth();
+  const { user, logout } = useAuth();
   const { isDataSaver, toggleDataSaver, setActiveView } = useApp();
 
   const [language, setLanguage] = useState(user.language || 'English');
@@ -112,61 +112,6 @@ export const ProfileView: React.FC = () => {
             </button>
           </div>
         </form>
-      </div>
-
-      {/* Instant Role Switcher Section */}
-      <div className="bg-white border border-[#c1c8c2] rounded-2xl p-6 space-y-4 shadow-xs">
-        <div className="flex justify-between items-center pb-2 border-b border-[#e2e2e2]">
-          <div>
-            <h3 className="font-heading font-bold text-base text-[#012d1d]">
-              Direct Role Access (No Registration Needed)
-            </h3>
-            <p className="text-xs text-[#717973] mt-0.5">
-              Jump instantly to any stakeholder interface with full features enabled.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActiveView('splash')}
-            className="text-xs font-bold text-[#0a3826] hover:underline flex items-center gap-1"
-          >
-            <span className="material-symbols-outlined text-[16px]">slideshow</span>
-            <span>View Intro Slides</span>
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {[
-            { id: 'farmer', title: 'Farmer', icon: 'grass', desc: 'Abebe Usman' },
-            { id: 'cooperative', title: 'Cooperative', icon: 'groups', desc: 'United Grain' },
-            { id: 'buyer', title: 'Buyer / Off-taker', icon: 'storefront', desc: 'Premium Agro' },
-            { id: 'supplier', title: 'Input Supplier', icon: 'water_drop', desc: 'AgriGrow Ltd' },
-            { id: 'transporter', title: 'Transporter', icon: 'local_shipping', desc: 'Ibrahim Haulage' },
-            { id: 'super_admin', title: 'System Admin', icon: 'admin_panel_settings', desc: 'Ministry Directorate' },
-          ].map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                setRole(item.id as any);
-                setActiveView('dashboard');
-              }}
-              className={`p-3 rounded-xl border text-left transition-all ${
-                user.role === item.id
-                  ? 'border-[#0a3826] bg-[#e7f5e8] ring-1 ring-[#0a3826]'
-                  : 'border-[#c1c8c2] hover:border-[#0a3826] hover:bg-[#f9faf9]'
-              }`}
-            >
-              <div className="flex items-center gap-2 mb-1">
-                <span className={`material-symbols-outlined text-[18px] ${user.role === item.id ? 'text-[#0a3826]' : 'text-[#717973]'}`}>
-                  {item.icon}
-                </span>
-                <span className="font-heading font-bold text-xs text-[#1a1c1c]">{item.title}</span>
-              </div>
-              <div className="text-[10px] text-[#717973] truncate">{item.desc}</div>
-            </button>
-          ))}
-        </div>
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 import React from 'react';
 import { NonGovParticipantRole, StatutoryAgencyId, UserRole } from '../../types';
 import { AGENCY_TO_ROLE_MAP, STATUTORY_AGENCIES } from '../dashboards/agrow/telemetryData';
+import { AgroAppLogo } from '../../components/common/AgroAppLogo';
 
 interface RoleSelectionProps {
   onSelectRole: (role: UserRole) => void;
@@ -187,15 +188,7 @@ export const RoleSelection: React.FC<RoleSelectionProps> = ({
               <span>{step === 'agency_subroles' ? 'All Roles' : 'Back'}</span>
             </button>
 
-            <div className="flex items-center gap-1.5">
-              <div className="w-5 h-6 bg-[#063d28] rounded-bl-full rounded-br-full rounded-tr-full flex items-center justify-center relative overflow-hidden">
-                <span className="material-symbols-outlined text-[#f2a611] text-[12px] absolute">emoji_nature</span>
-              </div>
-              <span className="font-heading font-black text-lg text-[#012d1d] tracking-tight flex items-baseline">
-                Agro<span className="text-[#f2a611]">App</span>
-                <span className="text-[#063d28] w-1 h-1 rounded-full bg-[#063d28] ml-0.5"></span>
-              </span>
-            </div>
+            <AgroAppLogo variant="light" size="md" />
 
             <div className="bg-[#e7f5e8] text-[#0a3826] font-bold text-[10px] tracking-widest px-3 py-1 rounded-full uppercase">
               {step === 'agency_subroles' ? 'Agency Sub-Role' : 'AGROW Access'}

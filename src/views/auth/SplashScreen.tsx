@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Language, UserRole } from '../../types';
 import { useApp } from '../../context/AppContext';
+import { AgroAppLogo } from '../../components/common/AgroAppLogo';
 
 interface SplashScreenProps {
   onGetStarted: () => void;
@@ -324,28 +325,9 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onGetStarted }) => {
               e.preventDefault();
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="flex items-center gap-2 sm:gap-2.5 text-[#F5F7F5] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#10B981]"
+            className="flex items-center whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#10B981]"
           >
-            <svg
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="none"
-              aria-hidden="true"
-              className="text-[#10B981] shrink-0 sm:w-6 sm:h-6"
-            >
-              <path
-                d="M12 21V11M12 11C12 6.8 15.6 4 20 4C20 8.2 16.8 11 12 11ZM12 14.5C12 11 9 8.2 5 8.2C5 11.8 8 14.5 12 14.5Z"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <circle cx="12" cy="4" r="1.75" fill="#F2A611" />
-            </svg>
-            <span className="font-heading font-bold text-base sm:text-lg tracking-tight">
-              Agro<span className="text-[#10B981]">App</span>
-            </span>
+            <AgroAppLogo variant="dark" size="md" />
           </a>
 
           {/* Zone 2: Clean Single-Line Navigation Links */}
@@ -1168,8 +1150,12 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onGetStarted }) => {
         </div>
 
         <footer className="max-w-7xl mx-auto pt-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#9BB2A5]">
-          <div>
-            Federal Ministry of Agriculture &amp; Food Security (FMAFS) · AGROW Component 2.2 · USUCO Agro-Connect Consultancy Ltd.
+          <div className="flex flex-wrap items-center gap-3">
+            <AgroAppLogo variant="dark" size="sm" />
+            <span>·</span>
+            <span>
+              Federal Ministry of Agriculture &amp; Food Security (FMAFS) · AGROW Component 2.2 · USUCO Agro-Connect Consultancy Ltd.
+            </span>
           </div>
           <div className="font-mono text-[#F2A611] tabular-nums shrink-0">
             USSD *347*88# · EN / HA / YO / IG

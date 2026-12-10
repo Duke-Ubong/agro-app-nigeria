@@ -4,6 +4,7 @@ import { useApp } from '../../context/AppContext';
 import { RoleSwitcher } from '../common/RoleSwitcher';
 import { LanguageSwitcher } from '../common/LanguageSwitcher';
 import { getUserInitials } from '../../utils/initials';
+import { AgroAppLogo } from '../common/AgroAppLogo';
 
 interface HeaderProps {
   onToggleSidebar?: () => void;
@@ -69,30 +70,24 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
 
           <button
             onClick={() => setActiveView('dashboard')}
-            className="flex items-center gap-2 text-left group"
+            className="flex items-center text-left group cursor-pointer"
           >
-            <div className="w-9 h-9 rounded-xl bg-[#012d1d] text-white flex items-center justify-center shadow-sm group-hover:bg-[#1b4332] transition-colors">
-              <span className="material-symbols-outlined text-[22px] fill-icon">agriculture</span>
-            </div>
-            <div>
-              <div className="font-heading font-bold text-lg leading-tight text-[#012d1d] flex items-center gap-1.5">
-                <span>AgroApp</span>
-                {isAgencySubRole ? (
-                  <span className="text-[10px] font-bold bg-[#012d1d] text-[#c1ecd4] px-1.5 py-0.2 rounded uppercase">
+            <AgroAppLogo
+              variant="light"
+              size="md"
+              subtitle={user.state || 'Nigeria Digital Platform'}
+              badge={
+                isAgencySubRole ? (
+                  <span className="text-[10px] font-bold bg-[#012d1d] text-[#c1ecd4] px-1.5 py-0.5 rounded uppercase">
                     {agencyBadge}
                   </span>
-                ) : (
-                  isAdmin && (
-                    <span className="text-[10px] font-bold bg-[#ba1a1a] text-white px-1.5 py-0.2 rounded uppercase">
-                      Admin
-                    </span>
-                  )
-                )}
-              </div>
-              <div className="text-[10px] text-[#717973] font-medium leading-none">
-                {user.state || 'Nigeria Digital Platform'}
-              </div>
-            </div>
+                ) : isAdmin ? (
+                  <span className="text-[10px] font-bold bg-[#ba1a1a] text-white px-1.5 py-0.5 rounded uppercase">
+                    Admin
+                  </span>
+                ) : null
+              }
+            />
           </button>
         </div>
 

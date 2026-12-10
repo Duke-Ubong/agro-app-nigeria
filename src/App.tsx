@@ -7,6 +7,7 @@ import { NonGovParticipantRole, UserRole } from './types';
 import { Header } from './components/layout/Header';
 import { BottomNav } from './components/layout/BottomNav';
 import { SidebarNav } from './components/layout/SidebarNav';
+import { AgroAppLogo } from './components/common/AgroAppLogo';
 
 // Auth & Onboarding Flow
 import { SplashScreen } from './views/auth/SplashScreen';
@@ -106,8 +107,9 @@ export const App: React.FC = () => {
     return (
       <div className="min-h-screen bg-[#f9f9f9] flex items-center justify-center p-4">
         <div className="flex flex-col items-center space-y-3">
-          <div className="w-12 h-12 rounded-full border-4 border-[#012d1d] border-t-transparent animate-spin" />
-          <p className="font-heading font-bold text-sm text-[#012d1d]">Loading AgroApp Platform...</p>
+          <AgroAppLogo variant="light" size="lg" />
+          <div className="w-8 h-8 rounded-full border-3 border-[#012d1d] border-t-transparent animate-spin" />
+          <p className="font-heading font-medium text-xs text-[#414844]">Loading AgroApp Platform...</p>
         </div>
       </div>
     );
