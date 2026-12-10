@@ -100,15 +100,6 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
 
           <LanguageSwitcher />
 
-          <button
-            onClick={() => setActiveView('splash')}
-            className="hidden lg:flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#012d1d] hover:bg-[#e8e8e8] rounded-full transition-colors border border-transparent hover:border-[#c1c8c2]"
-            title="View AgroApp Intro & African AgriTech Slides"
-          >
-            <span className="material-symbols-outlined text-[16px] text-[#0a3826]">slideshow</span>
-            <span>Intro Slides</span>
-          </button>
-
           {/* Notifications Trigger */}
           <div className="relative">
             <button
