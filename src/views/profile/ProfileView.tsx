@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
+import { getUserInitials } from '../../utils/initials';
 
 export const ProfileView: React.FC = () => {
   const { user, logout, setRole } = useAuth();
@@ -20,7 +21,7 @@ export const ProfileView: React.FC = () => {
       {/* Profile Header */}
       <div className="bg-white border border-[#c1c8c2] rounded-2xl p-6 space-y-4 shadow-xs text-center sm:text-left flex flex-col sm:flex-row items-center gap-4">
         <div className="w-20 h-20 rounded-full bg-[#012d1d] text-white flex items-center justify-center font-heading font-bold text-2xl border-4 border-[#c1ecd4]">
-          {user.name.charAt(0)}
+          {getUserInitials(user?.name)}
         </div>
 
         <div className="flex-1 space-y-1">

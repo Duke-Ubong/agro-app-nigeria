@@ -12,6 +12,9 @@ import {
 } from './telemetryData';
 import { useApp } from '../../../context/AppContext';
 import { FarmPolygonSvg } from '../../../components/common/FarmPolygonSvg';
+import { GoogleFarmLocationMap } from '../../../components/maps/GoogleFarmLocationMap';
+import { parseCoordinatePair } from '../../../utils/geo';
+import { MarketSurveillancePanel } from '../../../components/marketplace/MarketSurveillancePanel';
 
 type NdpcConsumerRole = 'nimc_officer' | 'commercial_buyer' | 'boa_lender' | 'nimet_research';
 
@@ -45,13 +48,29 @@ const NDPC_ROLE_META: Record<
   },
 };
 
-export const StatutoryRegulatorsTab: React.FC = () => {
+interface StatutoryRegulatorsTabProps {
+  lockedAgencyId?: StatutoryAgencyId;
+  activeSection?: string;
+}
+
+type TelemetryActorFilter = 'all' | 'farmer' | 'cooperative' | 'buyer' | 'supplier' | 'transporter';
+
+export const StatutoryRegulatorsTab: React.FC<StatutoryRegulatorsTabProps> = ({
+  lockedAgencyId,
+  activeSection,
+}) => {
   const {
     telemetryEvents,
     emitTelemetryEvent,
     revokedConsentTokens,
     toggleConsentTokenRevocation,
     registryFarmers,
+    coopMembers,
+    verifiedTransporters,
+    listings,
+    bulkInputCampaigns,
+    offtakerContracts,
+    memberLoans,
     farmPlots,
     orders,
     loans,
@@ -62,15 +81,22 @@ export const StatutoryRegulatorsTab: React.FC = () => {
     farmerVouchers,
     weatherData,
     updateFarmerVerification,
+    updateCoopMember,
     updateSingleFarmVerification,
+    updateLoanStatus,
     addBroadcast,
   } = useApp();
 
-  const [selectedAgency, setSelectedAgency] = useState<StatutoryAgencyId>('nimc');
+  const [selectedAgencyState, setSelectedAgencyState] = useState<StatutoryAgencyId>(
+    lockedAgencyId || 'nimc'
+  );
+  const selectedAgency: StatutoryAgencyId = lockedAgencyId ?? selectedAgencyState;
+  const isSingleAgencyMode = Boolean(lockedAgencyId);
   const [streamFilter, setStreamFilter] = useState<'selected' | 'all'>('selected');
+  const [actorFilter, setActorFilter] = useState<TelemetryActorFilter>('all');
 
-  // NIMC: filter toggle for queue vs verified ledger
-  const [nimcViewMode, setNimcViewMode] = useState<'triage' | 'verified'>('triage');
+  // NIMC: filter toggle for registry triage, verified registry ledger, or co-op KYC ledger
+  const [nimcViewMode, setNimcViewMode] = useState<'triage' | 'verified' | 'coop'>('triage');
 
   // NITDA: live standards review & Legacy JSON handshake inspector
   const [standardsList, setStandardsList] = useState<NineStandardsPackage[]>(NINE_STANDARDS_DOCUMENTS);
@@ -91,8 +117,17 @@ export const StatutoryRegulatorsTab: React.FC = () => {
     dispatchedMessage: '' as string,
   });
 
-  // NASRDA: parcel view filter
-  const [nasrdaFilter, setNasrdaFilter] = useState<'all' | 'pending'>('all');
+  // NIHSA: track individually screened haulage passes
+  const [screenedPassIds, setScreenedPassIds] = useState<Record<string, boolean>>({});
+
+  // NASRDA: parcel view filter & Google Map focus target
+  const [nasrdaFilter, setNasrdaFilter] = useState<'all' | 'pending' | 'verified'>('all');
+  const [focusedMapTarget, setFocusedMapTarget] = useState<{
+    id: string;
+    lat: number;
+    lng: number;
+    zoom?: number;
+  } | null>(null);
 
   // ARCN: pest alert composer connected to AppContext.addBroadcast
   const [arcnAlertNote, setArcnAlertNote] = useState(
@@ -193,6 +228,143 @@ export const StatutoryRegulatorsTab: React.FC = () => {
 
     return [...liveOrderAudits, ...baseRecords];
   }, [orders]);
+
+  // Cross-Actor Non-Government Analytics computed live for each statutory agency
+  const crossActorAnalytics = useMemo(() => {
+    // 1. NIMC: State-by-state & role-by-role identity readiness
+    const coopVerified = coopMembers.filter((m) => m.kycStatus === 'verified').length;
+    const coopPending = coopMembers.filter((m) => m.kycStatus !== 'verified').length;
+    const verifiedFleets = verifiedTransporters.filter((t) => t.verified).length;
+    const stateIdentityMap: Record<string, { total: number; verified: number }> = {};
+    registryFarmers.forEach((f) => {
+      if (!stateIdentityMap[f.state]) stateIdentityMap[f.state] = { total: 0, verified: 0 };
+      stateIdentityMap[f.state].total += 1;
+      if (f.verificationStatus === 'Verified') stateIdentityMap[f.state].verified += 1;
+    });
+    const stateIdentityBreakdown = Object.entries(stateIdentityMap)
+      .map(([state, counts]) => ({
+        state,
+        ...counts,
+        pct: Math.round((counts.verified / Math.max(1, counts.total)) * 100),
+      }))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 6);
+
+    // 2. NITDA: Live ingestion volume by non-gov role
+    const supplierListingsCount = listings.filter((l) => l.category === 'Inputs' || l.sellerRole === 'supplier').length;
+    const farmerProduceCount = listings.filter((l) => l.category !== 'Inputs').length;
+    const apiIngestionByRole = [
+      { role: 'Farmers', records: registryFarmers.length + farmPlots.length + farmerProduceCount, endpoint: '/ndfr/plots-and-harvest' },
+      { role: 'Cooperatives', records: coopMembers.length + warehouseIntakes.length + bulkInputCampaigns.length, endpoint: '/nadmis/coop-ewr' },
+      { role: 'Buyers', records: orders.length + offtakerContracts.length, endpoint: '/orders/escrow-offtake' },
+      { role: 'Suppliers', records: supplierListingsCount + farmerVouchers.length, endpoint: '/nadf/vouchers-inputs' },
+      { role: 'Transporters', records: verifiedTransporters.length + farmerDeliveryPasses.length, endpoint: '/logistics/waybills' },
+    ];
+
+    // 3. NiMet: Growth-stage phenology & thermal storage exposure
+    const stageDistribution: Record<string, { plots: number; ha: number }> = {};
+    farmPlots.forEach((p) => {
+      if (!stageDistribution[p.growthStage]) stageDistribution[p.growthStage] = { plots: 0, ha: 0 };
+      stageDistribution[p.growthStage].plots += 1;
+      stageDistribution[p.growthStage].ha += p.hectares;
+    });
+    const coldBreaches = coldFacilities.filter((f) => f.sensorStatus !== 'nominal').length;
+
+    // 4. NIHSA: Farm irrigation distribution & active corridor cargo tonnage
+    const irrigationBreakdown: Record<string, { farms: number; ha: number }> = {};
+    registryFarmers.forEach((farmer) => {
+      farmer.farms.forEach((farm) => {
+        if (!irrigationBreakdown[farm.irrigationType]) {
+          irrigationBreakdown[farm.irrigationType] = { farms: 0, ha: 0 };
+        }
+        irrigationBreakdown[farm.irrigationType].farms += 1;
+        irrigationBreakdown[farm.irrigationType].ha += farm.sizeHectares;
+      });
+    });
+    const activePassTonnage = farmerDeliveryPasses
+      .filter((p) => p.status !== 'settled')
+      .reduce((sum, p) => sum + p.estimatedWeightMT, 0);
+
+    // 5. NASRDA: State geospatial hectare coverage & verification completion
+    const stateGeoMap: Record<string, { totalHa: number; verifiedHa: number; parcels: number }> = {};
+    registryFarmers.forEach((farmer) => {
+      farmer.farms.forEach((farm) => {
+        if (!stateGeoMap[farm.state]) {
+          stateGeoMap[farm.state] = { totalHa: 0, verifiedHa: 0, parcels: 0 };
+        }
+        stateGeoMap[farm.state].totalHa += farm.sizeHectares;
+        stateGeoMap[farm.state].parcels += 1;
+        if (farm.verificationStatus === 'Verified') {
+          stateGeoMap[farm.state].verifiedHa += farm.sizeHectares;
+        }
+      });
+    });
+    const stateGeoBreakdown = Object.entries(stateGeoMap)
+      .map(([state, data]) => ({
+        state,
+        ...data,
+        pct: Math.round((data.verifiedHa / Math.max(0.1, data.totalHa)) * 100),
+      }))
+      .sort((a, b) => b.totalHa - a.totalHa)
+      .slice(0, 6);
+
+    // 6. ARCN: Soil profiles, expected yield MT, input pools, cold preservation
+    const totalExpectedYieldMT = farmPlots.reduce((sum, p) => sum + p.expectedYieldMT, 0);
+    const flaggedPlots = farmPlots.filter(
+      (p) => p.healthStatus === 'Attention Needed' || p.healthStatus === 'Pest Risk'
+    ).length;
+    const bulkCommittedUnits = bulkInputCampaigns.reduce((sum, c) => sum + c.committedUnits, 0);
+    const bulkTargetUnits = bulkInputCampaigns.reduce((sum, c) => sum + c.minimumTargetUnits, 0);
+    const coldPreservedMT = coldBookings.reduce((sum, b) => sum + b.weightMT, 0);
+
+    // 7. BOA: Cooperative loan recovery, offtaker contract value, escrow released vs held
+    const coopGrantedNaira = memberLoans.reduce((sum, l) => sum + l.amountGrantedNaira, 0);
+    const coopRepaidNaira = memberLoans.reduce((sum, l) => sum + l.amountRepaidNaira, 0);
+    const coopRecoveryPct = coopGrantedNaira > 0 ? Math.round((coopRepaidNaira / coopGrantedNaira) * 100) : 100;
+    const contractPipelineNaira = offtakerContracts.reduce((sum, c) => sum + c.totalContractValueNaira, 0);
+    const escrowReleasedNaira = orders
+      .filter((o) => o.status === 'delivered' || o.status === 'completed')
+      .reduce((sum, o) => sum + o.totalPrice, 0);
+
+    return {
+      coopVerified,
+      coopPending,
+      verifiedFleets,
+      stateIdentityBreakdown,
+      apiIngestionByRole,
+      supplierListingsCount,
+      stageDistribution: Object.entries(stageDistribution),
+      coldBreaches,
+      irrigationBreakdown: Object.entries(irrigationBreakdown),
+      activePassTonnage,
+      stateGeoBreakdown,
+      totalExpectedYieldMT,
+      flaggedPlots,
+      bulkCommittedUnits,
+      bulkTargetUnits,
+      coldPreservedMT,
+      coopGrantedNaira,
+      coopRepaidNaira,
+      coopRecoveryPct,
+      contractPipelineNaira,
+      escrowReleasedNaira,
+    };
+  }, [
+    coopMembers,
+    verifiedTransporters,
+    registryFarmers,
+    listings,
+    farmPlots,
+    warehouseIntakes,
+    bulkInputCampaigns,
+    orders,
+    offtakerContracts,
+    farmerVouchers,
+    farmerDeliveryPasses,
+    coldFacilities,
+    coldBookings,
+    memberLoans,
+  ]);
 
   // Dynamic Agency KPIs blending live session records with national AGROW baseline
   const agencyCoreMetrics = useMemo(() => {
@@ -372,10 +544,38 @@ export const StatutoryRegulatorsTab: React.FC = () => {
 
   const activeAgencyMeta = STATUTORY_AGENCIES[selectedAgency];
 
-  const filteredEvents =
-    streamFilter === 'selected'
-      ? telemetryEvents.filter((ev) => ev.targetAgency === selectedAgency)
-      : telemetryEvents;
+  const agencyScopedEvents = useMemo(
+    () =>
+      isSingleAgencyMode || streamFilter === 'selected'
+        ? telemetryEvents.filter((ev) => ev.targetAgency === selectedAgency)
+        : telemetryEvents,
+    [isSingleAgencyMode, streamFilter, telemetryEvents, selectedAgency]
+  );
+
+  const actorEventCounts = useMemo(() => {
+    const counts: Record<TelemetryActorFilter, number> = {
+      all: agencyScopedEvents.length,
+      farmer: 0,
+      cooperative: 0,
+      buyer: 0,
+      supplier: 0,
+      transporter: 0,
+    };
+    agencyScopedEvents.forEach((ev) => {
+      if (ev.actorType in counts) {
+        counts[ev.actorType] += 1;
+      }
+    });
+    return counts;
+  }, [agencyScopedEvents]);
+
+  const filteredEvents = useMemo(
+    () =>
+      actorFilter === 'all'
+        ? agencyScopedEvents
+        : agencyScopedEvents.filter((ev) => ev.actorType === actorFilter),
+    [agencyScopedEvents, actorFilter]
+  );
 
   const selectedNdpcFarmer: Farmer | undefined =
     registryFarmers.find((f) => f.id === ndpcFarmerId) || registryFarmers[0];
@@ -416,23 +616,26 @@ export const StatutoryRegulatorsTab: React.FC = () => {
     };
   }, [selectedNdpcFarmer, ndpcRole]);
 
-  const handleApproveStandard = (docId: string) => {
-    setStandardsList((prev) =>
-      prev.map((doc) => (doc.id === docId ? { ...doc, status: 'approved' } : doc))
-    );
+  const handleToggleStandardStatus = (docId: string) => {
     const target = standardsList.find((d) => d.id === docId);
-    if (target) {
-      emitTelemetryEvent({
-        actorType: 'supplier',
-        actorName: 'NITDA Standards Committee',
-        state: 'FCT Abuja',
-        targetAgency: 'nitda',
-        eventType: 'STANDARD_PACKAGE_APPROVED',
-        summary: `Approved AGROW Foundational Standard #${target.number}: ${target.title}.`,
-        metadata: { packageNumber: target.number, approvalRoute: target.approvalRoute },
-        status: 'nominal',
-      });
-    }
+    if (!target) return;
+    const nextStatus = target.status === 'approved' ? 'nitda_review' : 'approved';
+    setStandardsList((prev) =>
+      prev.map((doc) => (doc.id === docId ? { ...doc, status: nextStatus } : doc))
+    );
+    emitTelemetryEvent({
+      actorType: 'supplier',
+      actorName: 'NITDA Standards Committee',
+      state: 'FCT Abuja',
+      targetAgency: 'nitda',
+      eventType: nextStatus === 'approved' ? 'STANDARD_PACKAGE_APPROVED' : 'STANDARD_PACKAGE_REOPENED',
+      summary:
+        nextStatus === 'approved'
+          ? `Approved AGROW Foundational Standard #${target.number}: ${target.title}.`
+          : `Reopened AGROW Foundational Standard #${target.number} (${target.title}) for NITDA schema revision.`,
+      metadata: { packageNumber: target.number, status: nextStatus },
+      status: nextStatus === 'approved' ? 'nominal' : 'flagged',
+    });
   };
 
   const handleTestBridgeHandshake = (bridge: LegacySystemBridge) => {
@@ -506,89 +709,122 @@ export const StatutoryRegulatorsTab: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Institutional Header Banner */}
-      <div className="bg-[#061811] text-white p-5 sm:p-6 rounded-2xl border border-white/10 shadow-sm flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="bg-[#10B981] text-[#041710] font-heading font-bold text-[10px] tracking-wider px-2 py-0.5 rounded uppercase">
-              AGROW Component 2.2
-            </span>
-            <span className="text-xs text-[#9BB2A5]">
-              Joint Statutory Regulators Matrix • 8 Exclusive Federal Consoles
-            </span>
+      {isSingleAgencyMode ? (
+        <div className="bg-[#061811] text-white p-5 sm:p-6 rounded-2xl border border-white/10 shadow-sm flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="bg-[#10B981] text-[#041710] font-heading font-bold text-[10px] tracking-wider px-2.5 py-0.5 rounded uppercase">
+                {activeAgencyMeta.acronym} • Seat {String(activeAgencyMeta.jtwcSeat).padStart(2, '0')}
+              </span>
+              <span className="text-xs text-[#9BB2A5]">
+                Independent Statutory Agency Workspace • AGROW Component 2.2
+              </span>
+            </div>
+            <h1 className="font-heading font-bold text-2xl sm:text-3xl text-white">
+              {activeAgencyMeta.name}
+            </h1>
+            <p className="text-xs sm:text-sm text-[#C8D3CC] max-w-3xl leading-relaxed">
+              {activeAgencyMeta.mandateUnderAgrow}
+            </p>
           </div>
-          <h1 className="font-heading font-bold text-2xl sm:text-3xl text-white mt-1">
-            Statutory Regulators Command Hub
-          </h1>
-          <p className="text-xs sm:text-sm text-[#C8D3CC] max-w-3xl mt-0.5">
-            Live purpose-bound workspaces synced with active smallholder registries, warehouse eWRs, marketplace escrow, and transport corridors across all 36 States + FCT.
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <div className="px-3.5 py-2 rounded-xl bg-[#0E3123] border border-[#10B981]/40 text-xs font-mono text-[#10B981] flex items-center gap-2 tabular-nums">
-            <span className="w-2 h-2 rounded-full bg-[#10B981]" />
-            <span>{telemetryEvents.length} Live Ecosystem Events</span>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="px-3.5 py-2 rounded-xl bg-[#0E3123] border border-[#10B981]/40 text-xs font-mono text-[#10B981] flex items-center gap-2 tabular-nums">
+              <span className="w-2 h-2 rounded-full bg-[#10B981]" />
+              <span>
+                {telemetryEvents.filter((e) => e.targetAgency === selectedAgency).length} Live{' '}
+                {activeAgencyMeta.acronym} Events
+              </span>
+            </div>
           </div>
         </div>
-      </div>
+      ) : (
+        <>
+          <div className="bg-[#061811] text-white p-5 sm:p-6 rounded-2xl border border-white/10 shadow-sm flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="bg-[#10B981] text-[#041710] font-heading font-bold text-[10px] tracking-wider px-2 py-0.5 rounded uppercase">
+                  AGROW Component 2.2
+                </span>
+                <span className="text-xs text-[#9BB2A5]">
+                  Joint Statutory Regulators Matrix • 8 Exclusive Federal Consoles
+                </span>
+              </div>
+              <h1 className="font-heading font-bold text-2xl sm:text-3xl text-white mt-1">
+                Statutory Regulators Command Hub
+              </h1>
+              <p className="text-xs sm:text-sm text-[#C8D3CC] max-w-3xl mt-0.5">
+                Live purpose-bound workspaces synced with active smallholder registries, warehouse eWRs, marketplace escrow, and transport corridors across all 36 States + FCT.
+              </p>
+            </div>
 
-      {/* Agency Sub-Selector Navigation Bar */}
-      <div className="bg-white p-2 sm:p-2.5 rounded-2xl border border-[#DCE3DE] shadow-xs">
-        <div className="text-[11px] font-bold text-[#55695E] uppercase tracking-wider px-2 py-1 flex items-center justify-between">
-          <span>Select Regulatory Authority Workspace</span>
-          <span className="font-mono text-[#059669] tabular-nums">8 Statutory Custodians</span>
-        </div>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <div className="px-3.5 py-2 rounded-xl bg-[#0E3123] border border-[#10B981]/40 text-xs font-mono text-[#10B981] flex items-center gap-2 tabular-nums">
+                <span className="w-2 h-2 rounded-full bg-[#10B981]" />
+                <span>{telemetryEvents.length} Live Ecosystem Events</span>
+              </div>
+            </div>
+          </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5 sm:gap-2 mt-1">
-          {(Object.keys(STATUTORY_AGENCIES) as StatutoryAgencyId[]).map((agencyKey) => {
-            const meta = STATUTORY_AGENCIES[agencyKey];
-            const isSelected = selectedAgency === agencyKey;
-            const agencyEventCount = telemetryEvents.filter((e) => e.targetAgency === agencyKey).length;
-            return (
-              <button
-                key={agencyKey}
-                type="button"
-                onClick={() => setSelectedAgency(agencyKey)}
-                className={`p-2.5 sm:p-3 rounded-xl text-left border transition-all cursor-pointer flex flex-col justify-between min-h-[76px] ${
-                  isSelected
-                    ? 'bg-[#061811] text-white border-[#061811] shadow-sm'
-                    : 'bg-[#F9FAF9] hover:bg-[#F0F4F1] text-[#1E2922] border-[#E3E8E4]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1 w-full">
-                  <span
-                    className={`font-mono text-[10px] font-bold tabular-nums ${
-                      isSelected ? 'text-[#10B981]' : 'text-[#5D6E65]'
+          {/* Agency Sub-Selector Navigation Bar */}
+          <div className="bg-white p-2 sm:p-2.5 rounded-2xl border border-[#DCE3DE] shadow-xs">
+            <div className="text-[11px] font-bold text-[#55695E] uppercase tracking-wider px-2 py-1 flex items-center justify-between">
+              <span>Select Regulatory Authority Workspace</span>
+              <span className="font-mono text-[#059669] tabular-nums">8 Statutory Custodians</span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5 sm:gap-2 mt-1">
+              {(Object.keys(STATUTORY_AGENCIES) as StatutoryAgencyId[]).map((agencyKey) => {
+                const meta = STATUTORY_AGENCIES[agencyKey];
+                const isSelected = selectedAgency === agencyKey;
+                const agencyEventCount = telemetryEvents.filter((e) => e.targetAgency === agencyKey).length;
+                return (
+                  <button
+                    key={agencyKey}
+                    type="button"
+                    onClick={() => setSelectedAgencyState(agencyKey)}
+                    className={`p-2.5 sm:p-3 rounded-xl text-left border transition-all cursor-pointer flex flex-col justify-between min-h-[76px] ${
+                      isSelected
+                        ? 'bg-[#061811] text-white border-[#061811] shadow-sm'
+                        : 'bg-[#F9FAF9] hover:bg-[#F0F4F1] text-[#1E2922] border-[#E3E8E4]'
                     }`}
                   >
-                    Seat {String(meta.jtwcSeat).padStart(2, '0')}
-                  </span>
-                  <span
-                    className={`font-mono text-[10px] tabular-nums ${
-                      isSelected ? 'text-[#10B981]' : 'text-[#687970]'
-                    }`}
-                  >
-                    {agencyEventCount} ev
-                  </span>
-                </div>
+                    <div className="flex items-center justify-between gap-1 w-full">
+                      <span
+                        className={`font-mono text-[10px] font-bold tabular-nums ${
+                          isSelected ? 'text-[#10B981]' : 'text-[#5D6E65]'
+                        }`}
+                      >
+                        Seat {String(meta.jtwcSeat).padStart(2, '0')}
+                      </span>
+                      <span
+                        className={`font-mono text-[10px] tabular-nums ${
+                          isSelected ? 'text-[#10B981]' : 'text-[#687970]'
+                        }`}
+                      >
+                        {agencyEventCount} ev
+                      </span>
+                    </div>
 
-                <div>
-                  <div className="font-heading font-bold text-xs sm:text-sm tracking-tight leading-tight">
-                    {meta.acronym}
-                  </div>
-                  <div
-                    className={`text-[10px] truncate leading-tight mt-0.5 ${
-                      isSelected ? 'text-[#C8D3CC]' : 'text-[#687970]'
-                    }`}
-                  >
-                    {meta.name}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+                    <div>
+                      <div className="font-heading font-bold text-xs sm:text-sm tracking-tight leading-tight">
+                        {meta.acronym}
+                      </div>
+                      <div
+                        className={`text-[10px] truncate leading-tight mt-0.5 ${
+                          isSelected ? 'text-[#C8D3CC]' : 'text-[#687970]'
+                        }`}
+                      >
+                        {meta.name}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
 
       {/* Selected Agency Active Workspace Card */}
       <div className="bg-white rounded-2xl border border-[#DCE3DE] p-5 sm:p-6 space-y-6 shadow-xs">
@@ -651,17 +887,90 @@ export const StatutoryRegulatorsTab: React.FC = () => {
         <div className="pt-2">
           {/* 1. NIMC WORKBENCH */}
           {selectedAgency === 'nimc' && (
-            <div className="space-y-4">
+            <div className="space-y-5">
+              {/* Cross-Actor Identity & State Verification Analytics */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className="lg:col-span-7 p-4 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5]/50 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-heading font-bold text-sm text-[#061811]">
+                      State-by-State Live Registry NIN Coverage Analytics
+                    </h3>
+                    <span className="font-mono text-[11px] font-bold text-[#065F46] tabular-nums">
+                      {registryStats.verifiedFarmers.length}/{registryFarmers.length} Farmers Verified
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {crossActorAnalytics.stateIdentityBreakdown.map((row) => (
+                      <div key={row.state} className="space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-[#061811]">{row.state}</span>
+                          <span className="font-mono text-[#065F46] tabular-nums">
+                            {row.verified}/{row.total} NINs ({row.pct}%)
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full bg-[#D1FAE5] overflow-hidden">
+                          <div
+                            className="h-full bg-[#059669] rounded-full transition-all"
+                            style={{ width: `${row.pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 p-4 rounded-xl border border-[#E0E6E1] bg-[#F8FAF8] space-y-3">
+                  <h3 className="font-heading font-bold text-sm text-[#061811]">
+                    Non-Government Identity Ingestion Matrix
+                  </h3>
+                  <div className="space-y-2 text-xs">
+                    <div className="p-2.5 rounded-lg bg-white border border-[#E0E6E1] flex items-center justify-between">
+                      <div>
+                        <div className="font-semibold text-[#061811]">Cooperative Roster KYC</div>
+                        <div className="text-[11px] text-[#5D6E65]">
+                          {coopMembers.length} active cluster members enrolled
+                        </div>
+                      </div>
+                      <span className="font-mono font-bold text-[#059669] tabular-nums">
+                        {crossActorAnalytics.coopVerified} Verified / {crossActorAnalytics.coopPending} Pending
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-white border border-[#E0E6E1] flex items-center justify-between">
+                      <div>
+                        <div className="font-semibold text-[#061811]">Logistics Fleet Driver KYC</div>
+                        <div className="text-[11px] text-[#5D6E65]">
+                          Haulage &amp; reefer driver identity checks
+                        </div>
+                      </div>
+                      <span className="font-mono font-bold text-[#059669] tabular-nums">
+                        {crossActorAnalytics.verifiedFleets}/{verifiedTransporters.length} Verified
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-white border border-[#E0E6E1] flex items-center justify-between">
+                      <div>
+                        <div className="font-semibold text-[#061811]">Registry Exception Queue</div>
+                        <div className="text-[11px] text-[#5D6E65]">
+                          Unverified + provisional records awaiting ADP review
+                        </div>
+                      </div>
+                      <span className="font-mono font-bold text-[#B45309] tabular-nums">
+                        {registryStats.triageQueue.length} Open
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="font-heading font-bold text-base text-[#061811]">
-                    NIMC Identity Exception Triage &amp; Live Registry Sync
+                    NIMC Identity Exception Triage &amp; Live Cooperative KYC Sync
                   </h3>
                   <p className="text-xs text-[#5D6E65]">
-                    Approvals here update each farmer&apos;s live status across the National Registry and NAGS-AP subsidy eligibility engine.
+                    Approvals here update each smallholder and cooperative member&apos;s live status across the National Registry and NAGS-AP subsidy eligibility engine.
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setNimcViewMode('triage')}
@@ -684,222 +993,341 @@ export const StatutoryRegulatorsTab: React.FC = () => {
                   >
                     Verified NINs ({registryStats.verifiedFarmers.length})
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setNimcViewMode('coop')}
+                    className={`h-9 px-3 rounded-lg text-xs font-bold border cursor-pointer ${
+                      nimcViewMode === 'coop'
+                        ? 'bg-[#061811] text-white border-[#061811]'
+                        : 'bg-white text-[#44544C] border-[#DCE3DE]'
+                    }`}
+                  >
+                    Co-op Roster KYC ({coopMembers.length})
+                  </button>
                 </div>
               </div>
 
-              <div className="border border-[#E0E6E1] rounded-xl overflow-hidden divide-y divide-[#E0E6E1]">
-                {(nimcViewMode === 'triage'
-                  ? registryStats.triageQueue
-                  : registryStats.verifiedFarmers
-                ).map((farmer) => (
-                  <div
-                    key={farmer.id}
-                    className="p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-bold text-[#059669]">
-                          {farmer.farmerCode}
-                        </span>
-                        <span className="font-heading font-semibold text-sm text-[#061811]">
-                          {farmer.fullName}
-                        </span>
-                        <span className="text-xs text-[#5D6E65]">
-                          ({farmer.lga}, {farmer.state})
-                        </span>
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${
-                            farmer.verificationStatus === 'Verified'
-                              ? 'bg-[#ECFDF5] text-[#059669]'
-                              : farmer.verificationStatus === 'Provisional'
-                              ? 'bg-[#FFFBEB] text-[#B45309]'
-                              : 'bg-[#FEF2F2] text-[#DC2626]'
-                          }`}
-                        >
-                          {farmer.verificationStatus}
-                        </span>
+              {nimcViewMode === 'coop' ? (
+                <div className="border border-[#E0E6E1] rounded-xl overflow-hidden divide-y divide-[#E0E6E1]">
+                  {coopMembers.map((member) => (
+                    <div
+                      key={member.id}
+                      className="p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-[#059669]">
+                            {member.cluster}
+                          </span>
+                          <span className="font-heading font-semibold text-sm text-[#061811]">
+                            {member.name}
+                          </span>
+                          <span className="text-xs text-[#5D6E65]">
+                            ({member.lga}, {member.state})
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${
+                              member.kycStatus === 'verified'
+                                ? 'bg-[#ECFDF5] text-[#059669]'
+                                : member.kycStatus === 'pending'
+                                ? 'bg-[#FFFBEB] text-[#B45309]'
+                                : 'bg-[#FEF2F2] text-[#DC2626]'
+                            }`}
+                          >
+                            {member.kycStatus}
+                          </span>
+                        </div>
+                        <div className="font-mono text-[11px] text-[#6B7280] tabular-nums">
+                          NIN: {member.nin.slice(0, 4)}***{member.nin.slice(-4)} · Farm:{' '}
+                          {member.farmSizeHectares.toFixed(1)} Ha ({member.primaryCrops.join(', ')}) · Aggregated:{' '}
+                          {member.totalAggregatedMT} MT
+                        </div>
                       </div>
-                      <p className="text-xs text-[#44544C]">
-                        {farmer.verificationNote || 'Pending biometric & ADP field review.'}
-                      </p>
-                      <div className="font-mono text-[11px] text-[#6B7280] tabular-nums">
-                        NIN: {farmer.nin.slice(0, 4)}***{farmer.nin.slice(-4)} · Holdings:{' '}
-                        {farmer.totalFarmSizeHectares.toFixed(1)} Ha ({farmer.farms.length} farms)
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {member.kycStatus !== 'verified' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCoopMember(member.id, {
+                                kycStatus: 'verified',
+                                registryStatus: 'Verified',
+                                lastVerifiedDate: new Date().toISOString().split('T')[0],
+                              })
+                            }
+                            className="h-9 px-3 bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                          >
+                            Verify Co-op NIN
+                          </button>
+                        )}
+                        {member.kycStatus !== 'unverified' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCoopMember(member.id, {
+                                kycStatus: 'unverified',
+                                registryStatus: 'Unverified',
+                              })
+                            }
+                            className="h-9 px-3 border border-red-200 text-red-700 hover:bg-red-50 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                          >
+                            Flag Exception
+                          </button>
+                        )}
                       </div>
                     </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="border border-[#E0E6E1] rounded-xl overflow-hidden divide-y divide-[#E0E6E1]">
+                  {(nimcViewMode === 'triage'
+                    ? registryStats.triageQueue
+                    : registryStats.verifiedFarmers
+                  ).map((farmer) => (
+                    <div
+                      key={farmer.id}
+                      className="p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-[#059669]">
+                            {farmer.farmerCode}
+                          </span>
+                          <span className="font-heading font-semibold text-sm text-[#061811]">
+                            {farmer.fullName}
+                          </span>
+                          <span className="text-xs text-[#5D6E65]">
+                            ({farmer.lga}, {farmer.state})
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${
+                              farmer.verificationStatus === 'Verified'
+                                ? 'bg-[#ECFDF5] text-[#059669]'
+                                : farmer.verificationStatus === 'Provisional'
+                                ? 'bg-[#FFFBEB] text-[#B45309]'
+                                : 'bg-[#FEF2F2] text-[#DC2626]'
+                            }`}
+                          >
+                            {farmer.verificationStatus}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#44544C]">
+                          {farmer.verificationNote || 'Pending biometric & ADP field review.'}
+                        </p>
+                        <div className="font-mono text-[11px] text-[#6B7280] tabular-nums">
+                          NIN: {farmer.nin.slice(0, 4)}***{farmer.nin.slice(-4)} · Holdings:{' '}
+                          {farmer.totalFarmSizeHectares.toFixed(1)} Ha ({farmer.farms.length} farms)
+                        </div>
+                      </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {farmer.verificationStatus !== 'Verified' && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateFarmerVerification(
-                              farmer.id,
-                              'Verified',
-                              'NIN biometric match confirmed via NIMC Statutory Console.',
-                              'Barr. Aliyu Abubakar (NIMC Seat 06)'
-                            )
-                          }
-                          className="h-9 px-3 bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
-                        >
-                          Validate NIN Match
-                        </button>
-                      )}
-                      {farmer.verificationStatus !== 'Provisional' && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateFarmerVerification(
-                              farmer.id,
-                              'Provisional',
-                              'Referred to State ADP for physical boundary walk while NIN resolves.',
-                              'Barr. Aliyu Abubakar (NIMC Seat 06)'
-                            )
-                          }
-                          className="h-9 px-3 border border-[#DCE3DE] text-[#44544C] hover:bg-gray-50 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
-                        >
-                          Mark Provisional
-                        </button>
-                      )}
-                      {farmer.verificationStatus !== 'Unverified' && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateFarmerVerification(
-                              farmer.id,
-                              'Unverified',
-                              'Suspended pending biometric NIN deduplication check.',
-                              'Barr. Aliyu Abubakar (NIMC Seat 06)'
-                            )
-                          }
-                          className="h-9 px-3 border border-red-200 text-red-700 hover:bg-red-50 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
-                        >
-                          Flag Mismatch
-                        </button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {farmer.verificationStatus !== 'Verified' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateFarmerVerification(
+                                farmer.id,
+                                'Verified',
+                               'NIN biometric match confirmed via NIMC Statutory Console.',
+                                'Barr. Aliyu Abubakar (NIMC Seat 06)'
+                              )
+                            }
+                            className="h-9 px-3 bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                          >
+                            Validate NIN Match
+                          </button>
+                        )}
+                        {farmer.verificationStatus !== 'Provisional' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateFarmerVerification(
+                                farmer.id,
+                                'Provisional',
+                                'Referred to State ADP for physical boundary walk while NIN resolves.',
+                                'Barr. Aliyu Abubakar (NIMC Seat 06)'
+                              )
+                            }
+                            className="h-9 px-3 border border-[#DCE3DE] text-[#44544C] hover:bg-gray-50 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                          >
+                            Mark Provisional
+                          </button>
+                        )}
+                        {farmer.verificationStatus !== 'Unverified' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateFarmerVerification(
+                                farmer.id,
+                                'Unverified',
+                                'Suspended pending biometric NIN deduplication check.',
+                                'Barr. Aliyu Abubakar (NIMC Seat 06)'
+                              )
+                            }
+                            className="h-9 px-3 border border-red-200 text-red-700 hover:bg-red-50 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                          >
+                            Flag Mismatch
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
 
-                {nimcViewMode === 'triage' && registryStats.triageQueue.length === 0 && (
-                  <div className="p-6 text-center text-xs text-[#5D6E65] bg-[#F9FAF9]">
-                    All active registry farmers currently have validated NIN records. Switch to &ldquo;Verified NINs&rdquo; to audit existing entries.
-                  </div>
-                )}
-              </div>
+                  {nimcViewMode === 'triage' && registryStats.triageQueue.length === 0 && (
+                    <div className="p-6 text-center text-xs text-[#5D6E65] bg-[#F9FAF9]">
+                      All active registry farmers currently have validated NIN records. Switch to &ldquo;Verified NINs&rdquo; or &ldquo;Co-op Roster KYC&rdquo; to audit entries.
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
           {/* 2. NITDA WORKBENCH */}
           {selectedAgency === 'nitda' && (
             <div className="space-y-6">
-              {/* Federated Legacy Systems Inventory & OpenAPI JSON Handshake */}
-              <div className="space-y-3">
+              {/* Live Non-Government Role API Ingestion Analytics */}
+              <div className="p-4 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF]/60 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
-                    <h3 className="font-heading font-bold text-base text-[#061811]">
-                      Federated Legacy Systems Bridge (Section B2.1 Inventory)
+                    <h3 className="font-heading font-bold text-sm text-[#061811]">
+                      Cross-Actor OpenAPI 3.1 Ingestion Throughput (All 5 Non-Gov Roles)
                     </h3>
-                    <p className="text-xs text-[#5D6E65]">
-                      Live OpenAPI 3.1 / REST &amp; GeoJSON federation nodes connecting federal ministries, partner registries, and financial systems.
+                    <p className="text-xs text-[#44544C]">
+                      Live payload volume transmitted across Farmer, Cooperative, Buyer, Supplier, and Transporter nodes.
                     </p>
                   </div>
-                  <span className="font-mono text-xs font-bold text-[#0369A1] bg-[#F0F9FF] px-2.5 py-1 rounded border border-[#BAE6FD]">
-                    7 of 7 Nodes Active
+                  <span className="font-mono text-[11px] font-bold text-[#0369A1] bg-white px-2.5 py-1 rounded border border-[#BAE6FD]">
+                    Schema Pass: 100%
                   </span>
                 </div>
-
-                {handshakeResult && (
-                  <div className="p-3 bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-xs font-mono rounded-xl">
-                    {handshakeResult}
-                  </div>
-                )}
-
-                <div className="border border-[#E0E6E1] rounded-xl overflow-hidden overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-[#F8FAF8] border-b border-[#E0E6E1] text-[#55695E]">
-                        <th className="p-3 font-bold">System</th>
-                        <th className="p-3 font-bold">Custodian &amp; Interface Standard</th>
-                        <th className="p-3 font-bold">Frequency</th>
-                        <th className="p-3 font-bold text-right">Synced Records</th>
-                        <th className="p-3 font-bold text-right">Latency</th>
-                        <th className="p-3 font-bold text-right">JSON Payload</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#E0E6E1]">
-                      {LEGACY_SYSTEMS_INVENTORY.map((bridge) => {
-                        const isActive = selectedBridge.id === bridge.id;
-                        return (
-                          <tr
-                            key={bridge.id}
-                            className={isActive ? 'bg-[#F0F9FF]' : 'hover:bg-[#F9FAF9]'}
-                          >
-                            <td className="p-3">
-                              <div className="font-mono font-bold text-[#0369A1]">{bridge.acronym}</div>
-                              <div className="text-[11px] text-[#44544C] max-w-[200px]">
-                                {bridge.fullName}
-                              </div>
-                            </td>
-                            <td className="p-3">
-                              <div className="font-semibold text-[#061811]">{bridge.custodian}</div>
-                              <div className="text-[11px] text-[#5D6E65] font-mono">
-                                {bridge.syncProtocol}
-                              </div>
-                            </td>
-                            <td className="p-3 text-[#44544C]">{bridge.syncFrequency}</td>
-                            <td className="p-3 text-right font-mono tabular-nums font-semibold text-[#061811]">
-                              {bridge.recordsSynced.toLocaleString()}
-                            </td>
-                            <td className="p-3 text-right font-mono tabular-nums text-[#059669] font-bold">
-                              {bridge.latencyMs} ms
-                            </td>
-                            <td className="p-3 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleTestBridgeHandshake(bridge)}
-                                className="h-8 px-3 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
-                              >
-                                Inspect / Test JSON
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* OpenAPI JSON Request / Response Inspector */}
-                <div className="bg-[#04120D] text-white rounded-xl border border-white/10 p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10 text-xs">
-                    <div className="flex items-center gap-2 font-mono">
-                      <span className="px-2 py-0.5 rounded bg-[#0284C7] text-white font-bold">
-                        {selectedBridge.acronym}
-                      </span>
-                      <span className="text-[#10B981]">{selectedBridge.sampleEndpoint}</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                  {crossActorAnalytics.apiIngestionByRole.map((item) => (
+                    <div
+                      key={item.role}
+                      className="p-3 rounded-xl bg-white border border-[#BAE6FD] space-y-1"
+                    >
+                      <div className="text-[11px] font-bold text-[#0369A1]">{item.role}</div>
+                      <div className="font-heading font-bold text-lg text-[#061811] tabular-nums">
+                        {item.records} Objects
+                      </div>
+                      <div className="font-mono text-[10px] text-[#5D6E65] truncate">
+                        {item.endpoint}
+                      </div>
                     </div>
-                    <span className="font-mono text-[11px] text-[#9BB2A5]">
-                      OpenAPI 3.1 • mTLS Verified
+                  ))}
+                </div>
+              </div>
+
+              {/* Federated Legacy Systems Inventory & OpenAPI JSON Handshake */}
+              {activeSection !== 'agency_interop' && (
+                <div className="space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-heading font-bold text-base text-[#061811]">
+                        Federated Legacy Systems Bridge (Section B2.1 Inventory)
+                      </h3>
+                      <p className="text-xs text-[#5D6E65]">
+                        Live OpenAPI 3.1 / REST &amp; GeoJSON federation nodes connecting federal ministries, partner registries, and financial systems.
+                      </p>
+                    </div>
+                    <span className="font-mono text-xs font-bold text-[#0369A1] bg-[#F0F9FF] px-2.5 py-1 rounded border border-[#BAE6FD]">
+                      7 of 7 Nodes Active
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] font-mono">
-                    <div className="space-y-1">
-                      <div className="text-[#9BB2A5] uppercase text-[10px]">Outbound Request Payload</div>
-                      <pre className="p-3 rounded-lg bg-[#092017] border border-white/10 text-[#C8D3CC] overflow-x-auto leading-relaxed">
-                        {selectedBridge.sampleRequestJson}
-                      </pre>
+                  {handshakeResult && (
+                    <div className="p-3 bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-xs font-mono rounded-xl">
+                      {handshakeResult}
                     </div>
-                    <div className="space-y-1">
-                      <div className="text-[#10B981] uppercase text-[10px]">Gateway Validation Response</div>
-                      <pre className="p-3 rounded-lg bg-[#092017] border border-[#10B981]/30 text-[#A7F3D0] overflow-x-auto leading-relaxed">
-                        {selectedBridge.sampleResponseJson}
-                      </pre>
+                  )}
+
+                  <div className="border border-[#E0E6E1] rounded-xl overflow-hidden overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-[#F8FAF8] border-b border-[#E0E6E1] text-[#55695E]">
+                          <th className="p-3 font-bold">System</th>
+                          <th className="p-3 font-bold">Custodian &amp; Interface Standard</th>
+                          <th className="p-3 font-bold">Frequency</th>
+                          <th className="p-3 font-bold text-right">Synced Records</th>
+                          <th className="p-3 font-bold text-right">Latency</th>
+                          <th className="p-3 font-bold text-right">JSON Payload</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E0E6E1]">
+                        {LEGACY_SYSTEMS_INVENTORY.map((bridge) => {
+                          const isActive = selectedBridge.id === bridge.id;
+                          return (
+                            <tr
+                              key={bridge.id}
+                              className={isActive ? 'bg-[#F0F9FF]' : 'hover:bg-[#F9FAF9]'}
+                            >
+                              <td className="p-3">
+                                <div className="font-mono font-bold text-[#0369A1]">{bridge.acronym}</div>
+                                <div className="text-[11px] text-[#44544C] max-w-[200px]">
+                                  {bridge.fullName}
+                                </div>
+                              </td>
+                              <td className="p-3">
+                                <div className="font-semibold text-[#061811]">{bridge.custodian}</div>
+                                <div className="text-[11px] text-[#5D6E65] font-mono">
+                                  {bridge.syncProtocol}
+                                </div>
+                              </td>
+                              <td className="p-3 text-[#44544C]">{bridge.syncFrequency}</td>
+                              <td className="p-3 text-right font-mono tabular-nums font-semibold text-[#061811]">
+                                {bridge.recordsSynced.toLocaleString()}
+                              </td>
+                              <td className="p-3 text-right font-mono tabular-nums text-[#059669] font-bold">
+                                {bridge.latencyMs} ms
+                              </td>
+                              <td className="p-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleTestBridgeHandshake(bridge)}
+                                  className="h-8 px-3 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                                >
+                                  Inspect / Test JSON
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* OpenAPI JSON Request / Response Inspector */}
+                  <div className="bg-[#04120D] text-white rounded-xl border border-white/10 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10 text-xs">
+                      <div className="flex items-center gap-2 font-mono">
+                        <span className="px-2 py-0.5 rounded bg-[#0284C7] text-white font-bold">
+                          {selectedBridge.acronym}
+                        </span>
+                        <span className="text-[#10B981]">{selectedBridge.sampleEndpoint}</span>
+                      </div>
+                      <span className="font-mono text-[11px] text-[#9BB2A5]">
+                        OpenAPI 3.1 • mTLS Verified
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] font-mono">
+                      <div className="space-y-1">
+                        <div className="text-[#9BB2A5] uppercase text-[10px]">Outbound Request Payload</div>
+                        <pre className="p-3 rounded-lg bg-[#092017] border border-white/10 text-[#C8D3CC] overflow-x-auto leading-relaxed">
+                          {selectedBridge.sampleRequestJson}
+                        </pre>
+                      </div>
+                      <div className="space-y-1">
+                        <div className="text-[#10B981] uppercase text-[10px]">Gateway Validation Response</div>
+                        <pre className="p-3 rounded-lg bg-[#092017] border border-[#10B981]/30 text-[#A7F3D0] overflow-x-auto leading-relaxed">
+                          {selectedBridge.sampleResponseJson}
+                        </pre>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* Nine Foundational Standards Governance (Section B3.1) */}
               <div className="space-y-3 pt-2 border-t border-[#E7ECE8]">
@@ -943,19 +1371,38 @@ export const StatutoryRegulatorsTab: React.FC = () => {
 
                       <div className="pt-2 border-t border-[#E3E8E4] flex items-center justify-between gap-2 text-[10px]">
                         <span className="text-[#5D6E65] truncate">Owner: {doc.owner}</span>
-                        {doc.status !== 'approved' && (
-                          <button
-                            type="button"
-                            onClick={() => handleApproveStandard(doc.id)}
-                            className="px-2 py-1 rounded bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold cursor-pointer shrink-0"
-                          >
-                            Concur &amp; Approve
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleToggleStandardStatus(doc.id)}
+                          className={`px-2 py-1 rounded font-bold cursor-pointer shrink-0 ${
+                            doc.status !== 'approved'
+                              ? 'bg-[#0284C7] hover:bg-[#0369A1] text-white'
+                              : 'border border-[#BAE6FD] text-[#0369A1] bg-white hover:bg-[#F0F9FF]'
+                          }`}
+                        >
+                          {doc.status !== 'approved' ? 'Concur & Approve' : 'Reopen Review'}
+                        </button>
                       </div>
                     </div>
                   ))}
                 </div>
+              </div>
+
+              {/* Live NBS Pricing Feed & Marketplace Catalog Data Integrity */}
+              <div className="pt-4 border-t border-[#E7ECE8] space-y-2">
+                <div>
+                  <h3 className="font-heading font-bold text-base text-[#061811]">
+                    NBS Agro-Watch API Sync &amp; Marketplace Catalog Surveillance
+                  </h3>
+                  <p className="text-xs text-[#5D6E65]">
+                    Monitor National Bureau of Statistics commodity/service index parity, OpenAPI catalog payloads, and outlier price flags.
+                  </p>
+                </div>
+                <MarketSurveillancePanel
+                  agencyLabel="NITDA OpenAPI & NBS Index Surveillance"
+                  inspectorName="NITDA Technical Directorate"
+                  compact
+                />
               </div>
             </div>
           )}
@@ -963,6 +1410,43 @@ export const StatutoryRegulatorsTab: React.FC = () => {
           {/* 3. NDPC WORKBENCH */}
           {selectedAgency === 'ndpc' && (
             <div className="space-y-6">
+              {/* Purpose-Bound Non-Gov Data Access Exposure Analytics */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {[
+                  {
+                    scope: 'Commercial Off-Take Lookups',
+                    count: `${orders.length} Trades`,
+                    detail: 'NIN & GPS strictly masked for buyers',
+                  },
+                  {
+                    scope: 'Credit Underwriting Scopes',
+                    count: `${loans.length + memberLoans.length} Facilities`,
+                    detail: 'Tokenized NIN + tenure projection only',
+                  },
+                  {
+                    scope: 'Co-op Cluster Sharing Notices',
+                    count: `${coopMembers.length} Members`,
+                    detail: 'Cluster consent recorded at enrollment',
+                  },
+                  {
+                    scope: 'Agro-Dealer Voucher Checks',
+                    count: `${farmerVouchers.length} Vouchers`,
+                    detail: 'Zero raw phone exposure at POS',
+                  },
+                ].map((box) => (
+                  <div
+                    key={box.scope}
+                    className="p-3.5 rounded-xl border border-[#DDD6FE] bg-[#F5F3FF]/40 space-y-1"
+                  >
+                    <div className="text-[11px] font-bold text-[#5B21B6]">{box.scope}</div>
+                    <div className="font-heading font-bold text-lg text-[#061811] tabular-nums">
+                      {box.count}
+                    </div>
+                    <div className="text-[11px] text-[#44544C]">{box.detail}</div>
+                  </div>
+                ))}
+              </div>
+
               {/* Role-Based Data Minimization Inspector */}
               <div className="p-4 rounded-xl border border-[#DDD6FE] bg-[#F5F3FF]/60 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1090,6 +1574,67 @@ export const StatutoryRegulatorsTab: React.FC = () => {
           {/* 4. NIMET WORKBENCH */}
           {selectedAgency === 'nimet' && (
             <div className="space-y-5">
+              {/* Crop Phenology Weather Exposure & Cold Thermal Watch */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className="lg:col-span-7 p-4 rounded-xl border border-[#FDE68A] bg-[#FFFBEB]/50 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-heading font-bold text-sm text-[#061811]">
+                      Smallholder Crop Growth-Stage Climate Exposure ({farmPlots.length} Plots)
+                    </h3>
+                    <span className="font-mono text-[11px] font-bold text-[#92400E] tabular-nums">
+                      {farmPlots.reduce((s, p) => s + p.hectares, 0).toFixed(1)} Ha Monitored
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {crossActorAnalytics.stageDistribution.map(([stage, stats]) => (
+                      <div
+                        key={stage}
+                        className="p-2.5 rounded-lg bg-white border border-[#FDE68A] space-y-0.5"
+                      >
+                        <div className="text-[11px] font-bold text-[#92400E]">{stage}</div>
+                        <div className="font-heading font-bold text-sm text-[#061811] tabular-nums">
+                          {stats.plots} Plots · {stats.ha.toFixed(1)} Ha
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 p-4 rounded-xl border border-[#E0E6E1] bg-[#F8FAF8] space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-heading font-bold text-sm text-[#061811]">
+                      Cold-Pod &amp; Reefer Thermal Watch
+                    </h3>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${
+                        crossActorAnalytics.coldBreaches > 0
+                          ? 'bg-[#FEF2F2] text-[#DC2626]'
+                          : 'bg-[#ECFDF5] text-[#059669]'
+                      }`}
+                    >
+                      {crossActorAnalytics.coldBreaches > 0
+                        ? `${crossActorAnalytics.coldBreaches} Breach`
+                        : 'All Nominal'}
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {coldFacilities.slice(0, 3).map((fac) => (
+                      <div
+                        key={fac.id}
+                        className="p-2 rounded-lg bg-white border border-[#E0E6E1] flex items-center justify-between text-xs"
+                      >
+                        <span className="font-semibold text-[#061811] truncate pr-2">
+                          {fac.name} ({fac.state})
+                        </span>
+                        <span className="font-mono font-bold text-[#D97706] tabular-nums shrink-0">
+                          {fac.chambers[0]?.currentTempC ?? 10}°C · {fac.sensorStatus}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
               {/* Real State Weather Feeds from AppContext */}
               <div>
                 <h3 className="font-heading font-bold text-base text-[#061811] mb-2">
@@ -1201,6 +1746,56 @@ export const StatutoryRegulatorsTab: React.FC = () => {
           {/* 5. NIHSA WORKBENCH */}
           {selectedAgency === 'nihsa' && (
             <div className="space-y-5">
+              {/* Irrigation vs Rain-Fed Hydrology Exposure & Active Cargo Weight */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className="lg:col-span-7 p-4 rounded-xl border border-[#A5F3FC] bg-[#ECFEFF]/50 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-heading font-bold text-sm text-[#061811]">
+                      Registered Farm Irrigation &amp; Floodplain Exposure
+                    </h3>
+                    <span className="font-mono text-[11px] font-bold text-[#155E75] tabular-nums">
+                      {registryStats.allFarms.length} Parcels Analysed
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {crossActorAnalytics.irrigationBreakdown.map(([type, stat]) => (
+                      <div
+                        key={type}
+                        className="p-2.5 rounded-lg bg-white border border-[#A5F3FC] space-y-0.5"
+                      >
+                        <div className="text-[11px] font-bold text-[#155E75] truncate">{type}</div>
+                        <div className="font-heading font-bold text-sm text-[#061811] tabular-nums">
+                          {stat.farms} Farms
+                        </div>
+                        <div className="font-mono text-[10px] text-[#0891B2] tabular-nums">
+                          {stat.ha.toFixed(1)} Ha
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 p-4 rounded-xl border border-[#E0E6E1] bg-[#F8FAF8] space-y-2">
+                  <h3 className="font-heading font-bold text-sm text-[#061811]">
+                    Transporter Corridor Tonnage &amp; Fleet Watch
+                  </h3>
+                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                    <div className="p-3 rounded-lg bg-white border border-[#E0E6E1]">
+                      <div className="text-[11px] text-[#5D6E65]">Active Cargo In Transit</div>
+                      <div className="font-heading font-bold text-lg text-[#061811] tabular-nums">
+                        {crossActorAnalytics.activePassTonnage.toFixed(1)} MT
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-white border border-[#E0E6E1]">
+                      <div className="text-[11px] text-[#5D6E65]">Registered Haulage Fleet</div>
+                      <div className="font-heading font-bold text-lg text-[#0891B2] tabular-nums">
+                        {verifiedTransporters.length} Vehicles
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <h3 className="font-heading font-bold text-base text-[#061811] mb-2">
                   River Basin Hydrological Telemetry &amp; Irrigation Corridors
@@ -1264,7 +1859,7 @@ export const StatutoryRegulatorsTab: React.FC = () => {
                   </h3>
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
                       addBroadcast({
                         title: 'NIHSA Hydrological Haulage Advisory',
                         body: 'Lower Benue crossing near Makurdi is at Amber Stage (7.85m). Verified haulage fleets advised to maintain primary bridge corridor A344.',
@@ -1272,8 +1867,18 @@ export const StatutoryRegulatorsTab: React.FC = () => {
                         targetState: 'Benue & North-Central',
                         senderName: 'NIHSA Hydrology Desk (Seat 10)',
                         priority: 'urgent',
-                      })
-                    }
+                      });
+                      emitTelemetryEvent({
+                        actorType: 'transporter',
+                        actorName: 'NIHSA Hydrology Control Desk',
+                        state: 'Benue State',
+                        targetAgency: 'nihsa',
+                        eventType: 'HYDRO_CORRIDOR_ADVISORY_SENT',
+                        summary: 'Published Lower Benue bridge clearance bulletin to active haulage fleets.',
+                        metadata: { corridor: 'A344 Makurdi', basinStage: '7.85m' },
+                        status: 'nominal',
+                      });
+                    }}
                     className="h-8 px-3 rounded-lg bg-[#0891B2] hover:bg-[#0E7490] text-white text-xs font-semibold cursor-pointer"
                   >
                     Send Fleet Route Alert
@@ -1281,31 +1886,54 @@ export const StatutoryRegulatorsTab: React.FC = () => {
                 </div>
 
                 <div className="border border-[#E0E6E1] rounded-xl overflow-hidden divide-y divide-[#E0E6E1]">
-                  {farmerDeliveryPasses.slice(0, 5).map((pass) => (
-                    <div
-                      key={pass.id}
-                      className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs bg-white"
-                    >
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono font-bold text-[#0891B2]">{pass.passCode}</span>
-                          <span className="font-heading font-semibold text-[#061811]">
-                            {pass.farmerName} · {pass.estimatedWeightMT} MT {pass.crop}
-                          </span>
-                          <span className="px-2 py-0.5 rounded bg-[#F0F4F1] text-[#061811] font-mono text-[10px] uppercase">
-                            {pass.status.replace(/_/g, ' ')}
-                          </span>
+                  {farmerDeliveryPasses.slice(0, 6).map((pass) => {
+                    const isScreened = Boolean(screenedPassIds[pass.id]);
+                    return (
+                      <div
+                        key={pass.id}
+                        className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs bg-white"
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold text-[#0891B2]">{pass.passCode}</span>
+                            <span className="font-heading font-semibold text-[#061811]">
+                              {pass.farmerName} · {pass.estimatedWeightMT} MT {pass.crop}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-[#F0F4F1] text-[#061811] font-mono text-[10px] uppercase">
+                              {pass.status.replace(/_/g, ' ')}
+                            </span>
+                          </div>
+                          <div className="text-[#44544C] mt-0.5">
+                            Origin: {pass.originLga || 'Field'}, {pass.originState} → Warehouse: {pass.warehouseLocation}
+                            {pass.vehiclePlateNumber ? ` · Plate: ${pass.vehiclePlateNumber}` : ''}
+                          </div>
                         </div>
-                        <div className="text-[#44544C] mt-0.5">
-                          Origin: {pass.originLga || 'Field'}, {pass.originState} → Warehouse: {pass.warehouseLocation}
-                          {pass.vehiclePlateNumber ? ` · Plate: ${pass.vehiclePlateNumber}` : ''}
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setScreenedPassIds((prev) => ({ ...prev, [pass.id]: true }));
+                            emitTelemetryEvent({
+                              actorType: 'transporter',
+                              actorName: pass.transporterName || pass.farmerName,
+                              state: pass.originState || 'Kaduna State',
+                              targetAgency: 'nihsa',
+                              eventType: 'CORRIDOR_FLOOD_CLEARANCE',
+                              summary: `NIHSA verified dry-crossing flood clearance for pass ${pass.passCode} (${pass.estimatedWeightMT} MT ${pass.crop}).`,
+                              metadata: { passCode: pass.passCode, tonnageMT: pass.estimatedWeightMT },
+                              status: 'nominal',
+                            });
+                          }}
+                          className={`h-8 px-2.5 rounded-lg font-mono text-[11px] font-bold border cursor-pointer shrink-0 ${
+                            isScreened
+                              ? 'text-[#059669] bg-[#ECFDF5] border-[#A7F3D0]'
+                              : 'text-[#0891B2] bg-[#ECFEFF] border-[#A5F3FC] hover:bg-[#CFFAFE]'
+                          }`}
+                        >
+                          {isScreened ? 'Flood Cleared ✓' : 'Verify Basin Clearance'}
+                        </button>
                       </div>
-                      <span className="font-mono text-[11px] font-bold text-[#059669] bg-[#ECFDF5] px-2.5 py-1 rounded border border-[#A7F3D0] shrink-0">
-                        Corridor Screened ✓
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -1313,7 +1941,50 @@ export const StatutoryRegulatorsTab: React.FC = () => {
 
           {/* 6. NASRDA WORKBENCH */}
           {selectedAgency === 'nasrda' && (
-            <div className="space-y-4">
+            <div className="space-y-5">
+              {/* Interactive Google Maps Live Geolocation & Satellite Verification Console */}
+              <GoogleFarmLocationMap
+                farms={registryStats.allFarms}
+                telemetryEvents={telemetryEvents}
+                focusedTarget={focusedMapTarget}
+                onApproveBoundary={(farmerId, farmId) =>
+                  updateSingleFarmVerification(
+                    farmerId,
+                    farmId,
+                    'Verified',
+                    'Dr. Halilu Shaba (NASRDA Seat 11)'
+                  )
+                }
+              />
+
+              {/* State-by-State Hectare Survey Coverage Analytics */}
+              <div className="p-4 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/50 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-heading font-bold text-sm text-[#061811]">
+                    State Boundary Survey Completion Analytics ({registryStats.totalHa.toFixed(1)} Total Ha)
+                  </h3>
+                  <span className="font-mono text-[11px] font-bold text-[#3730A3] tabular-nums">
+                    {registryStats.verifiedFarms.length}/{registryStats.allFarms.length} Polygons Locked
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {crossActorAnalytics.stateGeoBreakdown.map((item) => (
+                    <div key={item.state} className="p-3 rounded-lg bg-white border border-[#C7D2FE] space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-[#061811]">{item.state}</span>
+                        <span className="font-mono text-[#4338CA] tabular-nums">{item.parcels} parcels</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-[#E0E7FF] overflow-hidden">
+                        <div className="h-full bg-[#4338CA] rounded-full" style={{ width: `${item.pct}%` }} />
+                      </div>
+                      <div className="text-[11px] font-mono text-[#5D6E65] tabular-nums">
+                        {item.verifiedHa.toFixed(1)} / {item.totalHa.toFixed(1)} Ha locked ({item.pct}%)
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="font-heading font-bold text-base text-[#061811]">
@@ -1323,7 +1994,7 @@ export const StatutoryRegulatorsTab: React.FC = () => {
                     Inspect real registered farm boundaries across Nigeria&apos;s 6 geopolitical zones and approve Sentinel-2 verified boundaries.
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setNasrdaFilter('all')}
@@ -1346,69 +2017,108 @@ export const StatutoryRegulatorsTab: React.FC = () => {
                   >
                     Pending Survey ({registryStats.pendingFarms.length})
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setNasrdaFilter('verified')}
+                    className={`h-9 px-3 rounded-lg text-xs font-bold border cursor-pointer ${
+                      nasrdaFilter === 'verified'
+                        ? 'bg-[#061811] text-white border-[#061811]'
+                        : 'bg-white text-[#44544C] border-[#DCE3DE]'
+                    }`}
+                  >
+                    Verified Locked ({registryStats.verifiedFarms.length})
+                  </button>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {(nasrdaFilter === 'pending'
                   ? registryStats.pendingFarms
-                  : registryStats.allFarms.slice(0, 6)
-                ).map((farm) => (
-                  <div
-                    key={farm.id}
-                    className="p-3.5 rounded-xl border border-[#DCE3DE] bg-[#F8FAF8] space-y-2.5 flex flex-col justify-between"
-                  >
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-mono font-bold text-[#4338CA]">{farm.farmCode}</span>
-                        <span
-                          className={`px-2 py-0.5 rounded font-bold uppercase text-[10px] ${
-                            farm.verificationStatus === 'Verified'
-                              ? 'bg-[#ECFDF5] text-[#059669]'
-                              : farm.verificationStatus === 'Provisional'
-                              ? 'bg-[#FFFBEB] text-[#B45309]'
-                              : 'bg-[#FEF2F2] text-[#DC2626]'
-                          }`}
-                        >
-                          {farm.verificationStatus}
-                        </span>
-                      </div>
-                      <div>
-                        <div className="font-heading font-bold text-sm text-[#061811]">
-                          {farm.name}
-                        </div>
-                        <div className="text-[11px] text-[#5D6E65]">
-                          {farm.ownerName} · {farm.lga}, {farm.state}
-                        </div>
-                      </div>
-                      <FarmPolygonSvg farm={farm} compact />
-                    </div>
+                  : nasrdaFilter === 'verified'
+                  ? registryStats.verifiedFarms
+                  : registryStats.allFarms
+                ).map((farm) => {
+                  const parsedGeo =
+                    typeof farm.gpsLat === 'number' && typeof farm.gpsLng === 'number'
+                      ? { lat: farm.gpsLat, lng: farm.gpsLng }
+                      : parseCoordinatePair(farm.coordinatesLabel);
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E3E8E4]">
-                      <span className="text-[11px] font-mono text-[#44544C] tabular-nums">
-                        {farm.irrigationType}
-                      </span>
-                      {farm.verificationStatus !== 'Verified' ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateSingleFarmVerification(
-                              farm.farmerId,
-                              farm.id,
-                              'Verified',
-                              'Dr. Halilu Shaba (NASRDA Seat 11)'
-                            )
-                          }
-                          className="h-8 px-2.5 rounded-lg bg-[#4338CA] hover:bg-[#3730A3] text-white text-[11px] font-bold cursor-pointer"
-                        >
-                          Approve Boundary Lock
-                        </button>
-                      ) : (
-                        <span className="text-[11px] font-bold text-[#059669]">Locked ✓</span>
-                      )}
+                  return (
+                    <div
+                      key={farm.id}
+                      className="p-3.5 rounded-xl border border-[#DCE3DE] bg-[#F8FAF8] space-y-2.5 flex flex-col justify-between"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-mono font-bold text-[#4338CA]">{farm.farmCode}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded font-bold uppercase text-[10px] ${
+                              farm.verificationStatus === 'Verified'
+                                ? 'bg-[#ECFDF5] text-[#059669]'
+                                : farm.verificationStatus === 'Provisional'
+                                ? 'bg-[#FFFBEB] text-[#B45309]'
+                                : 'bg-[#FEF2F2] text-[#DC2626]'
+                            }`}
+                          >
+                            {farm.verificationStatus}
+                          </span>
+                        </div>
+                        <div>
+                          <div className="font-heading font-bold text-sm text-[#061811]">
+                            {farm.name}
+                          </div>
+                          <div className="text-[11px] text-[#5D6E65]">
+                            {farm.ownerName} · {farm.lga}, {farm.state}
+                          </div>
+                        </div>
+                        <FarmPolygonSvg farm={farm} compact />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E3E8E4]">
+                        <span className="text-[11px] font-mono text-[#44544C] tabular-nums">
+                          {farm.irrigationType}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {parsedGeo && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFocusedMapTarget({
+                                  id: farm.id,
+                                  lat: parsedGeo.lat,
+                                  lng: parsedGeo.lng,
+                                  zoom: 16,
+                                });
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                              }}
+                              className="h-8 px-2.5 rounded-lg bg-[#ECFDF5] hover:bg-[#D1FAE5] border border-[#10B981]/40 text-[#065F46] text-[11px] font-bold cursor-pointer"
+                            >
+                              View Map
+                            </button>
+                          )}
+                          {farm.verificationStatus !== 'Verified' ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSingleFarmVerification(
+                                  farm.farmerId,
+                                  farm.id,
+                                  'Verified',
+                                  'Dr. Halilu Shaba (NASRDA Seat 11)'
+                                )
+                              }
+                              className="h-8 px-2.5 rounded-lg bg-[#4338CA] hover:bg-[#3730A3] text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              Approve Lock
+                            </button>
+                          ) : (
+                            <span className="text-[11px] font-bold text-[#059669]">Locked ✓</span>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1416,6 +2126,46 @@ export const StatutoryRegulatorsTab: React.FC = () => {
           {/* 7. ARCN / IITA WORKBENCH */}
           {selectedAgency === 'arcn' && (
             <div className="space-y-5">
+              {/* Agronomic Yield, Input Pools & Cold Preservation Cross-Actor Analytics */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4]/50 space-y-1">
+                  <div className="text-[11px] font-bold text-[#166534]">Forecast Crop Yield</div>
+                  <div className="font-heading font-bold text-lg text-[#061811] tabular-nums">
+                    {crossActorAnalytics.totalExpectedYieldMT.toFixed(1)} MT
+                  </div>
+                  <div className="text-[11px] text-[#44544C]">
+                    Across {farmPlots.length} active farmer plots
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4]/50 space-y-1">
+                  <div className="text-[11px] font-bold text-[#166534]">Plot Health Flags</div>
+                  <div className="font-heading font-bold text-lg text-[#061811] tabular-nums">
+                    {crossActorAnalytics.flaggedPlots} Alerts
+                  </div>
+                  <div className="text-[11px] text-[#44544C]">
+                    Pest / nutrient attention flags
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4]/50 space-y-1">
+                  <div className="text-[11px] font-bold text-[#166534]">Co-op Input Pool Uptake</div>
+                  <div className="font-heading font-bold text-lg text-[#061811] tabular-nums">
+                    {crossActorAnalytics.bulkCommittedUnits}/{crossActorAnalytics.bulkTargetUnits}
+                  </div>
+                  <div className="text-[11px] text-[#44544C]">
+                    {crossActorAnalytics.supplierListingsCount} certified supplier catalogs
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4]/50 space-y-1">
+                  <div className="text-[11px] font-bold text-[#166534]">Cold-Pod Preservation</div>
+                  <div className="font-heading font-bold text-lg text-[#061811] tabular-nums">
+                    {crossActorAnalytics.coldPreservedMT.toFixed(1)} MT
+                  </div>
+                  <div className="text-[11px] text-[#44544C]">
+                    {coldBookings.length} perishable batches stored
+                  </div>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                 <div className="lg:col-span-7 p-4 rounded-xl border border-[#BBF7D0] bg-[#F0FDF4]/60 space-y-3">
                   <div className="flex items-center justify-between">
@@ -1480,15 +2230,44 @@ export const StatutoryRegulatorsTab: React.FC = () => {
 
           {/* 8. BOA / NADF WORKBENCH */}
           {selectedAgency === 'boa' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="font-heading font-bold text-base text-[#061811]">
-                    BOA / NADF Controlled Escrow, Warehouse eWRs &amp; Credit Ledger
-                  </h3>
-                  <p className="text-xs text-[#5D6E65]">
-                    Live roll-up from marketplace escrow orders, dry/cold electronic warehouse receipts, and NAGS-AP subsidy vouchers.
-                  </p>
+            <div className="space-y-5">
+              {/* Live Agricultural Finance, Escrow & Repayment Analytics */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB]/50 space-y-1">
+                  <div className="text-[11px] font-bold text-[#78350F]">Buyer Escrow Settled</div>
+                  <div className="font-heading font-bold text-lg text-[#061811] tabular-nums">
+                    ₦{(crossActorAnalytics.escrowReleasedNaira / 1_000_000).toFixed(2)}M
+                  </div>
+                  <div className="text-[11px] text-[#5D6E65]">
+                    of ₦{(financeStats.activeEscrowNaira / 1_000_000).toFixed(2)}M total trades
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB]/50 space-y-1">
+                  <div className="text-[11px] font-bold text-[#78350F]">Co-op Off-Take Pipeline</div>
+                  <div className="font-heading font-bold text-lg text-[#061811] tabular-nums">
+                    ₦{(crossActorAnalytics.contractPipelineNaira / 1_000_000).toFixed(1)}M
+                  </div>
+                  <div className="text-[11px] text-[#5D6E65]">
+                    {offtakerContracts.length} escrow-backed buyer contracts
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB]/50 space-y-1">
+                  <div className="text-[11px] font-bold text-[#78350F]">Co-op Credit Recovery</div>
+                  <div className="font-heading font-bold text-lg text-[#059669] tabular-nums">
+                    {crossActorAnalytics.coopRecoveryPct}%
+                  </div>
+                  <div className="text-[11px] text-[#5D6E65]">
+                    ₦{crossActorAnalytics.coopRepaidNaira.toLocaleString()} repaid of ₦{crossActorAnalytics.coopGrantedNaira.toLocaleString()}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB]/50 space-y-1">
+                  <div className="text-[11px] font-bold text-[#78350F]">Pending Credit Review</div>
+                  <div className="font-heading font-bold text-lg text-[#061811] tabular-nums">
+                    {loans.filter((l) => l.status === 'pending' || l.status === 'pre_approved').length} Applications
+                  </div>
+                  <div className="text-[11px] text-[#5D6E65]">
+                    Farmer &amp; cooperative facilities
+                  </div>
                 </div>
               </div>
 
@@ -1497,7 +2276,7 @@ export const StatutoryRegulatorsTab: React.FC = () => {
                   <div className="bg-[#FFFBEB] px-4 py-2.5 text-xs font-bold text-[#78350F]">
                     Active Electronic Warehouse Receipts ({warehouseIntakes.length})
                   </div>
-                  {warehouseIntakes.slice(0, 4).map((w) => (
+                  {warehouseIntakes.slice(0, 5).map((w) => (
                     <div
                       key={w.id}
                       className="p-3 flex items-center justify-between gap-2 text-xs bg-white"
@@ -1523,30 +2302,74 @@ export const StatutoryRegulatorsTab: React.FC = () => {
 
                 <div className="border border-[#E0E6E1] rounded-xl overflow-hidden divide-y divide-[#E0E6E1]">
                   <div className="bg-[#FFFBEB] px-4 py-2.5 text-xs font-bold text-[#78350F]">
-                    Active Smallholder Credit &amp; Escrow Pipeline ({loans.length} Loans / {orders.length} Trades)
+                    Smallholder Credit Committee Queue ({loans.length} Loans)
                   </div>
-                  {loans.slice(0, 4).map((ln) => (
+                  {loans.map((ln) => (
                     <div
                       key={ln.id}
-                      className="p-3 flex items-center justify-between gap-2 text-xs bg-white"
+                      className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs bg-white"
                     >
                       <div>
-                        <div className="font-heading font-semibold text-[#061811]">
-                          {ln.applicantName} ({ln.applicantState})
+                        <div className="flex items-center gap-2">
+                          <span className="font-heading font-semibold text-[#061811]">
+                            {ln.applicantName} ({ln.applicantState})
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${
+                              ln.status === 'approved'
+                                ? 'bg-[#ECFDF5] text-[#059669]'
+                                : ln.status === 'rejected'
+                                ? 'bg-[#FEF2F2] text-[#DC2626]'
+                                : 'bg-[#FFFBEB] text-[#B45309]'
+                            }`}
+                          >
+                            {ln.status.replace(/_/g, ' ')}
+                          </span>
                         </div>
-                        <div className="text-[11px] text-[#5D6E65]">{ln.purpose}</div>
+                        <div className="text-[11px] text-[#5D6E65] mt-0.5">
+                          {ln.purpose} · ₦{ln.amount.toLocaleString()} ({ln.durationMonths} mo)
+                        </div>
                       </div>
-                      <div className="text-right font-mono tabular-nums">
-                        <div className="font-bold text-[#061811]">
-                          ₦{ln.amount.toLocaleString()}
-                        </div>
-                        <span className="text-[10px] font-bold uppercase text-[#059669]">
-                          {ln.status}
-                        </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {ln.status !== 'approved' && (
+                          <button
+                            type="button"
+                            onClick={() => updateLoanStatus(ln.id, 'approved')}
+                            className="h-8 px-2.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Approve
+                          </button>
+                        )}
+                        {ln.status !== 'rejected' && (
+                          <button
+                            type="button"
+                            onClick={() => updateLoanStatus(ln.id, 'rejected')}
+                            className="h-8 px-2.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-[11px] font-bold cursor-pointer"
+                          >
+                            Decline
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
                 </div>
+              </div>
+
+              {/* BOA / NADF Marketplace Price Integrity & Escrow Flow Monitor */}
+              <div className="pt-4 border-t border-[#E7ECE8] space-y-2">
+                <div>
+                  <h3 className="font-heading font-bold text-base text-[#061811]">
+                    BOA / NADF Farmgate Fair-Price &amp; Transaction Flow Surveillance
+                  </h3>
+                  <p className="text-xs text-[#5D6E65]">
+                    Enforce NBS price-band fairness on marketplace listings, review flagged over-pricing, and audit live escrow settlement stages.
+                  </p>
+                </div>
+                <MarketSurveillancePanel
+                  agencyLabel="BOA / NADF Price & Escrow Flow Monitor"
+                  inspectorName="BOA / NADF Credit & Fairness Desk"
+                  compact
+                />
               </div>
             </div>
           )}
@@ -1555,7 +2378,7 @@ export const StatutoryRegulatorsTab: React.FC = () => {
 
       {/* Event-Driven Telemetry Console */}
       <div className="bg-[#04120D] text-white rounded-2xl border border-white/10 p-5 sm:p-6 space-y-4 shadow-sm">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
+        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 pb-3 border-b border-white/10">
           <div>
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-[#10B981]" />
@@ -1568,42 +2391,83 @@ export const StatutoryRegulatorsTab: React.FC = () => {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setStreamFilter('selected')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                streamFilter === 'selected'
-                  ? 'bg-[#10B981] text-[#041710] font-bold'
-                  : 'bg-white/10 hover:bg-white/15 text-[#C8D3CC]'
-              }`}
-            >
-              {activeAgencyMeta.acronym} Feed (
-              {telemetryEvents.filter((e) => e.targetAgency === selectedAgency).length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStreamFilter('all')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                streamFilter === 'all'
-                  ? 'bg-[#10B981] text-[#041710] font-bold'
-                  : 'bg-white/10 hover:bg-white/15 text-[#C8D3CC]'
-              }`}
-            >
-              All Agencies ({telemetryEvents.length})
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isSingleAgencyMode ? (
+              <span className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#10B981] text-[#041710] tabular-nums">
+                {activeAgencyMeta.acronym} Telemetry ({filteredEvents.length})
+              </span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setStreamFilter('selected')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    streamFilter === 'selected'
+                      ? 'bg-[#10B981] text-[#041710] font-bold'
+                      : 'bg-white/10 hover:bg-white/15 text-[#C8D3CC]'
+                  }`}
+                >
+                  {activeAgencyMeta.acronym} Feed (
+                  {telemetryEvents.filter((e) => e.targetAgency === selectedAgency).length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStreamFilter('all')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    streamFilter === 'all'
+                      ? 'bg-[#10B981] text-[#041710] font-bold'
+                      : 'bg-white/10 hover:bg-white/15 text-[#C8D3CC]'
+                  }`}
+                >
+                  All Agencies ({telemetryEvents.length})
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        <div className="space-y-2 max-h-[360px] overflow-y-auto custom-scrollbar pr-1">
+        {/* Non-Government Source Role Filter Strip */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-mono text-[#9BB2A5] mr-1">Non-Gov Source:</span>
+          {(
+            [
+              { id: 'all', label: 'All Actors' },
+              { id: 'farmer', label: 'Farmers' },
+              { id: 'cooperative', label: 'Cooperatives' },
+              { id: 'buyer', label: 'Buyers' },
+              { id: 'supplier', label: 'Suppliers' },
+              { id: 'transporter', label: 'Transporters' },
+            ] as { id: TelemetryActorFilter; label: string }[]
+          ).map((chip) => {
+            const active = actorFilter === chip.id;
+            const count = actorEventCounts[chip.id];
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setActorFilter(chip.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-mono transition-colors cursor-pointer tabular-nums ${
+                  active
+                    ? 'bg-[#10B981] text-[#041710] font-bold'
+                    : 'bg-[#092017] text-[#C8D3CC] border border-white/10 hover:border-[#10B981]/50'
+                }`}
+              >
+                {chip.label} ({count})
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="space-y-2 max-h-[380px] overflow-y-auto custom-scrollbar pr-1">
           {filteredEvents.map((ev) => {
             const agency = STATUTORY_AGENCIES[ev.targetAgency];
+            const metaEntries = Object.entries(ev.metadata || {});
             return (
               <div
                 key={ev.id}
                 className="p-3 rounded-xl bg-[#092017] border border-white/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs"
               >
-                <div className="space-y-1">
+                <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-[#10B981] tabular-nums font-semibold">
                       {ev.timestamp}
@@ -1620,9 +2484,41 @@ export const StatutoryRegulatorsTab: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-[#C8D3CC] leading-relaxed">{ev.summary}</p>
+                  {metaEntries.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {metaEntries.map(([key, val]) => (
+                        <span
+                          key={key}
+                          className="px-2 py-0.5 rounded bg-[#04120D] border border-white/10 font-mono text-[10px] text-[#9BB2A5] tabular-nums"
+                        >
+                          {key}: <strong className="text-[#D1FAE5]">{String(val)}</strong>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="shrink-0 flex items-center gap-2 font-mono text-[11px] text-[#A6BEB1]">
+                  {selectedAgency === 'nasrda' &&
+                    ev.targetAgency === 'nasrda' &&
+                    typeof ev.metadata?.lat === 'number' &&
+                    typeof ev.metadata?.lng === 'number' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFocusedMapTarget({
+                            id: `live_${ev.id}`,
+                            lat: Number(ev.metadata.lat),
+                            lng: Number(ev.metadata.lng),
+                            zoom: 16,
+                          });
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="px-2 py-0.5 rounded bg-[#10B981] hover:bg-[#059669] text-[#041710] font-sans font-bold text-[10px] cursor-pointer"
+                      >
+                        Inspect on Google Map
+                      </button>
+                    )}
                   <span
                     className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                       ev.status === 'flagged'
@@ -1636,6 +2532,12 @@ export const StatutoryRegulatorsTab: React.FC = () => {
               </div>
             );
           })}
+
+          {filteredEvents.length === 0 && (
+            <div className="p-6 text-center text-xs text-[#9BB2A5] bg-[#092017] rounded-xl border border-white/10">
+              No events transmitted by this non-government actor role yet for {activeAgencyMeta.acronym}. Switch actor filter or perform an action in Farmer, Cooperative, Buyer, Supplier, or Transporter workspaces.
+            </div>
+          )}
         </div>
       </div>
     </div>

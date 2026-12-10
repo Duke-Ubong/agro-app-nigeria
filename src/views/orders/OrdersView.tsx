@@ -88,15 +88,34 @@ export const OrdersView: React.FC = () => {
               >
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-2 border-b border-[#e2e2e2]">
                   <div className="flex items-center gap-3">
-                    <img
-                      src={ord.imageUrl}
-                      alt={ord.cropTitle}
-                      referrerPolicy="no-referrer"
-                      className="w-12 h-12 rounded-lg object-cover border border-[#c1c8c2]"
-                    />
+                    {ord.imageUrl ? (
+                      <img
+                        src={ord.imageUrl}
+                        alt={ord.cropTitle}
+                        referrerPolicy="no-referrer"
+                        className="w-12 h-12 rounded-lg object-cover border border-[#c1c8c2]"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded-lg bg-[#e7f5e8] border border-[#c1c8c2] text-[#012d1d] flex items-center justify-center shrink-0">
+                        <span className="material-symbols-outlined text-[22px]">
+                          {ord.orderKind === 'freight_booking'
+                            ? 'local_shipping'
+                            : ord.orderKind === 'service_booking'
+                            ? 'agriculture'
+                            : ord.orderKind === 'input_purchase'
+                            ? 'inventory_2'
+                            : 'storefront'}
+                        </span>
+                      </div>
+                    )}
                     <div>
                       <div className="font-bold text-sm text-[#1a1c1c] flex flex-wrap items-center gap-2">
                         <span>{ord.cropTitle}</span>
+                        {ord.orderKind && (
+                          <span className="px-2 py-0.5 rounded bg-[#f3f3f3] text-[#414844] font-semibold text-[10px] uppercase border border-[#e2e2e2]">
+                            {ord.orderKind.replace(/_/g, ' ')}
+                          </span>
+                        )}
                         {isCold && coldBand && (
                           <span className="px-2 py-0.5 rounded bg-[#e0f2fe] text-[#0c4a6e] font-bold text-[10px] tabular-nums">
                             Chilled Cold Van ({coldBand})

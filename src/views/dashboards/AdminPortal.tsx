@@ -8,11 +8,13 @@ import { SubsidyVouchersTab } from './SubsidyVouchersTab';
 import { StatutoryRegulatorsTab } from './agrow/StatutoryRegulatorsTab';
 import { JTWCSecretariatTab } from './agrow/JTWCSecretariatTab';
 import { StateReadinessPBCTab } from './agrow/StateReadinessPBCTab';
+import { MarketSurveillancePanel } from '../../components/marketplace/MarketSurveillancePanel';
 
 type AdminTab =
   | 'regulators'
   | 'secretariat'
   | 'state_readiness'
+  | 'market_surveillance'
   | 'overview'
   | 'registry'
   | 'subsidies'
@@ -60,9 +62,13 @@ export const AdminPortal: React.FC = () => {
     priority: 'urgent' as 'info' | 'urgent' | 'critical',
   });
 
-  const filteredUsers = usersList.filter(
-    (u) => selectedRoleFilter === 'all' || u.role === selectedRoleFilter
-  );
+  const filteredUsers = usersList.filter((u) => {
+    if (selectedRoleFilter === 'all') return true;
+    if (selectedRoleFilter === 'statutory_regulator') {
+      return u.role === 'statutory_regulator' || u.role.startsWith('regulator_');
+    }
+    return u.role === selectedRoleFilter;
+  });
 
   const handleCreateBroadcast = (e: React.FormEvent) => {
     e.preventDefault();
@@ -157,6 +163,17 @@ export const AdminPortal: React.FC = () => {
             </button>
 
             <button
+              onClick={() => setActiveTab('market_surveillance')}
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'market_surveillance'
+                  ? 'bg-[#10B981] text-[#041710] shadow-sm'
+                  : 'hover:text-white hover:bg-white/5'
+              }`}
+            >
+              <span>NBS Market Watch</span>
+            </button>
+
+            <button
               onClick={() => setActiveTab('overview')}
               className={`min-h-[36px] px-3 py-1.5 rounded-lg transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === 'overview'
@@ -246,6 +263,16 @@ export const AdminPortal: React.FC = () => {
       {/* TAB 3: 36 States + FCT Readiness & PBC 1 Verification Pipeline */}
       {activeTab === 'state_readiness' && <StateReadinessPBCTab />}
 
+      {/* TAB 3B: NBS Market Surveillance & Price Integrity */}
+      {activeTab === 'market_surveillance' && (
+        <div className="bg-white rounded-2xl border border-[#DCE3DE] p-5 sm:p-6 shadow-xs">
+          <MarketSurveillancePanel
+            agencyLabel="FMAFS / JTWC National Market Oversight"
+            inspectorName={roleBadgeTitle}
+          />
+        </div>
+      )}
+
       {/* TAB 4: Agro-Chain Macro Intelligence Observatory */}
       {activeTab === 'overview' && <AgroChainObservatory />}
 
@@ -292,7 +319,7 @@ export const AdminPortal: React.FC = () => {
               <option value="supplier">Input Suppliers</option>
               <option value="transporter">Transporters</option>
               <option value="fmafs_secretariat">FMAFS / NPCO Secretariat</option>
-              <option value="statutory_regulator">Statutory Regulators</option>
+              <option value="statutory_regulator">Statutory Agency Officers (8)</option>
               <option value="state_adp">State ADP &amp; NGF</option>
             </select>
           </div>

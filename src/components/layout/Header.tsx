@@ -3,6 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/AppContext';
 import { RoleSwitcher } from '../common/RoleSwitcher';
 import { LanguageSwitcher } from '../common/LanguageSwitcher';
+import { getUserInitials } from '../../utils/initials';
 
 interface HeaderProps {
   onToggleSidebar?: () => void;
@@ -17,14 +18,16 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
   const isGovAdmin = role === 'gov_admin';
   const isInstAdmin = role === 'institutional_admin';
   const isSecretariat = role === 'fmafs_secretariat';
-  const isRegulator = role === 'statutory_regulator';
   const isStateAdp = role === 'state_adp';
+  const isAgencySubRole = role.startsWith('regulator_') || role === 'statutory_regulator';
+  const agencyBadge = role.startsWith('regulator_')
+    ? role.replace('regulator_', '').toUpperCase()
+    : 'REGULATOR';
   const isAdmin =
     isSuperAdmin ||
     isGovAdmin ||
     isInstAdmin ||
     isSecretariat ||
-    isRegulator ||
     isStateAdp;
 
   return (
@@ -74,10 +77,16 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
             <div>
               <div className="font-heading font-bold text-lg leading-tight text-[#012d1d] flex items-center gap-1.5">
                 <span>AgroApp</span>
-                {isAdmin && (
-                  <span className="text-[10px] font-bold bg-[#ba1a1a] text-white px-1.5 py-0.2 rounded uppercase">
-                    Admin
+                {isAgencySubRole ? (
+                  <span className="text-[10px] font-bold bg-[#012d1d] text-[#c1ecd4] px-1.5 py-0.2 rounded uppercase">
+                    {agencyBadge}
                   </span>
+                ) : (
+                  isAdmin && (
+                    <span className="text-[10px] font-bold bg-[#ba1a1a] text-white px-1.5 py-0.2 rounded uppercase">
+                      Admin
+                    </span>
+                  )
                 )}
               </div>
               <div className="text-[10px] text-[#717973] font-medium leading-none">
@@ -177,17 +186,18 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
             )}
           </div>
 
-          {/* User Profile Avatar / Profile Link */}
+          {/* User Profile Initials Avatar / Profile Link */}
           <button
             onClick={() => setActiveView('profile')}
-            className="flex items-center gap-2 p-1 rounded-full hover:bg-[#e8e8e8] transition-colors border border-[#c1c8c2]"
-            title="Profile & Settings"
+            className="flex items-center gap-2 p-1 rounded-full hover:bg-[#e8e8e8] transition-colors border border-[#c1c8c2] cursor-pointer"
+            title={`${user?.name || 'User'} · Profile & Settings`}
           >
-            <img
-              src={user.photoUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80'}
-              alt={user.name}
-              className="w-8 h-8 rounded-full object-cover"
-            />
+            <div
+              aria-label={user?.name || 'User initials'}
+              className="w-8 h-8 rounded-full bg-[#e7f5e8] text-[#012d1d] font-heading font-bold text-xs flex items-center justify-center tracking-tight"
+            >
+              {getUserInitials(user?.name)}
+            </div>
           </button>
         </div>
       </div>

@@ -2,11 +2,14 @@ import React, { createContext, useContext, useState } from 'react';
 import { User, UserRole } from '../types';
 import { INITIAL_USERS } from '../data/mockData';
 
+const CUSTOM_USER_STORAGE_KEY = 'agro_custom_user';
+
 interface AuthContextType {
   user: User | null;
   role: UserRole;
   isAuthLoading: boolean;
   setRole: (role: UserRole) => void;
+  registerUserAccount: (newUser: User) => void;
   updateUser: (updates: Partial<User>) => void;
   loginRole: (role: UserRole) => void;
   logout: () => void;
@@ -19,9 +22,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(() => {
     try {
       if (typeof window !== 'undefined') {
-        const saved = localStorage.getItem('agro_user_role');
-        if (saved) {
-          const match = INITIAL_USERS.find((u) => u.role === saved);
+        const savedRole = localStorage.getItem('agro_user_role');
+        const savedCustomRaw = localStorage.getItem(CUSTOM_USER_STORAGE_KEY);
+        if (savedCustomRaw) {
+          const parsedCustom = JSON.parse(savedCustomRaw) as User;
+          if (parsedCustom && parsedCustom.id && (!savedRole || parsedCustom.role === savedRole)) {
+            return parsedCustom;
+          }
+        }
+        if (savedRole) {
+          const match = INITIAL_USERS.find((u) => u.role === savedRole);
           if (match) return match;
         }
       }
@@ -30,12 +40,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     return null;
   });
-  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(false);
+  const [isAuthLoading] = useState<boolean>(false);
 
   const setRole = (role: UserRole) => {
     try {
       if (typeof window !== 'undefined') {
         localStorage.setItem('agro_user_role', role);
+        localStorage.removeItem(CUSTOM_USER_STORAGE_KEY);
       }
     } catch (e) {}
     const match = INITIAL_USERS.find((u) => u.role === role);
@@ -46,8 +57,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const registerUserAccount = (newUser: User) => {
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('agro_user_role', newUser.role);
+        localStorage.setItem(CUSTOM_USER_STORAGE_KEY, JSON.stringify(newUser));
+      }
+    } catch (e) {}
+    setUser(newUser);
+  };
+
   const updateUser = (updates: Partial<User>) => {
-    setUser((prev) => (prev ? { ...prev, ...updates } : null));
+    setUser((prev) => {
+      if (!prev) return null;
+      const updated = { ...prev, ...updates };
+      try {
+        if (typeof window !== 'undefined' && prev.id.startsWith('usr_reg_')) {
+          localStorage.setItem(CUSTOM_USER_STORAGE_KEY, JSON.stringify(updated));
+        }
+      } catch (e) {}
+      return updated;
+    });
   };
 
   const loginRole = (role: UserRole) => {
@@ -58,6 +88,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       if (typeof window !== 'undefined') {
         localStorage.removeItem('agro_user_role');
+        localStorage.removeItem(CUSTOM_USER_STORAGE_KEY);
       }
     } catch (e) {}
     setUser(null);
@@ -70,6 +101,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         role: user?.role || 'farmer',
         isAuthLoading,
         setRole,
+        registerUserAccount,
         updateUser,
         loginRole,
         logout,

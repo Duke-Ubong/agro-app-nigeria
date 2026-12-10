@@ -4,6 +4,7 @@ import { useApp } from '../../context/AppContext';
 import { Order, Farmer, Farm, VerificationStatus } from '../../types';
 import { evaluateVoucherEligibility } from '../../data/subsidyVoucherData';
 import { NIGERIA_REGISTRY_LOCATIONS } from '../../data/farmerRegistryData';
+import { formatCoordinatePair, parseCoordinatePair as parseCoordinatePairUtil } from '../../utils/geo';
 
 const FARM_CROP_OPTIONS = [
   'White Maize',
@@ -32,20 +33,10 @@ const IRRIGATION_OPTIONS: Farm['irrigationType'][] = [
   'Solar Borehole',
 ];
 
-function formatCoordinatePair(latStr: string, lngStr: string): string | undefined {
-  const lat = parseFloat(latStr);
-  const lng = parseFloat(lngStr);
-  if (Number.isNaN(lat) || Number.isNaN(lng)) return undefined;
-  const latDir = lat >= 0 ? 'N' : 'S';
-  const lngDir = lng >= 0 ? 'E' : 'W';
-  return `${Math.abs(lat).toFixed(4)}° ${latDir}, ${Math.abs(lng).toFixed(4)}° ${lngDir}`;
-}
-
 function parseCoordinatePair(label?: string): { lat: string; lng: string } {
-  if (!label) return { lat: '', lng: '' };
-  const matches = label.match(/-?\d+(\.\d+)?/g);
-  if (!matches || matches.length < 2) return { lat: '', lng: '' };
-  return { lat: matches[0], lng: matches[1] };
+  const parsed = parseCoordinatePairUtil(label);
+  if (!parsed) return { lat: '', lng: '' };
+  return { lat: parsed.latStr, lng: parsed.lngStr };
 }
 
 function maskNin(nin?: string): string {
@@ -144,6 +135,7 @@ export const FarmerDashboard: React.FC = () => {
     activeDemoFarmerId,
     addFarmToFarmer,
     updateFarmCoordinates,
+    emitLiveFarmGpsCapture,
     farmerVouchers,
     subsidyTranches,
   } = useApp();
@@ -176,10 +168,6 @@ export const FarmerDashboard: React.FC = () => {
       : user.verificationStatus === 'pending'
       ? 'Provisional'
       : 'Unverified');
-
-  const resolvedPhotoUrl =
-    activeFarmer?.photoUrl ||
-    (activeFarmer?.id === 'frm_000' || activeFarmer?.nin === user.nin ? user.photoUrl : undefined);
 
   const userWeather =
     weatherData.find((w) => w.state.toLowerCase().includes(displayState.toLowerCase())) ||
@@ -215,7 +203,6 @@ export const FarmerDashboard: React.FC = () => {
   const [withdrawSuccess, setWithdrawSuccess] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showFullNin, setShowFullNin] = useState<boolean>(false);
-  const [photoFailedForId, setPhotoFailedForId] = useState<string | null>(null);
   const [failedMediaIds, setFailedMediaIds] = useState<Record<string, boolean>>({});
 
   // Add New Farm & Physical Geo-Coordinates Modal State
@@ -246,6 +233,13 @@ export const FarmerDashboard: React.FC = () => {
   const [addFarmError, setAddFarmError] = useState<string | null>(null);
   const [gpsLoading, setGpsLoading] = useState<boolean>(false);
   const [gpsStatusMessage, setGpsStatusMessage] = useState<string | null>(null);
+  const [newGpsMeta, setNewGpsMeta] = useState<{
+    lat: number;
+    lng: number;
+    accuracyMeters: number;
+    capturedAt: string;
+    source: 'device_gps' | 'manual_entry';
+  } | null>(null);
 
   // Edit Existing Farm GPS Coordinates Modal State
   const [editingGpsFarm, setEditingGpsFarm] = useState<Farm | null>(null);
@@ -253,6 +247,13 @@ export const FarmerDashboard: React.FC = () => {
   const [editLng, setEditLng] = useState<string>('');
   const [editGpsLoading, setEditGpsLoading] = useState<boolean>(false);
   const [editGpsNote, setEditGpsNote] = useState<string | null>(null);
+  const [editGpsMeta, setEditGpsMeta] = useState<{
+    lat: number;
+    lng: number;
+    accuracyMeters: number;
+    capturedAt: string;
+    source: 'device_gps' | 'manual_entry';
+  } | null>(null);
 
   // Multi-step Quick-Sell Harvest Wizard State
   const [showQuickSellModal, setShowQuickSellModal] = useState<boolean>(false);
@@ -492,6 +493,7 @@ export const FarmerDashboard: React.FC = () => {
   const handleOpenAddFarmModal = () => {
     setAddFarmError(null);
     setGpsStatusMessage(null);
+    setNewGpsMeta(null);
     setNewFarmForm({
       name: '',
       state: 'FCT Abuja',
@@ -512,30 +514,108 @@ export const FarmerDashboard: React.FC = () => {
     const setNote = target === 'new' ? setGpsStatusMessage : setEditGpsNote;
 
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setNote('Device GPS unavailable in this browser. Enter Latitude and Longitude manually.');
+      setNote('Real-time device GPS is unavailable in this browser. Enter Latitude and Longitude manually.');
       return;
     }
 
     setLoading(true);
-    setNote('Requesting device GPS coordinates...');
+    setNote('Acquiring real-time GPS lock from device sensors...');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const lat = pos.coords.latitude.toFixed(4);
-        const lng = pos.coords.longitude.toFixed(4);
+        const latNum = Number(pos.coords.latitude.toFixed(6));
+        const lngNum = Number(pos.coords.longitude.toFixed(6));
+        const latStr = latNum.toFixed(6);
+        const lngStr = lngNum.toFixed(6);
+        const accuracyMeters = Math.round(pos.coords.accuracy || 10);
+        const capturedAt = new Date().toISOString();
+        const formattedLabel = formatCoordinatePair(latNum, lngNum) || `${latStr}, ${lngStr}`;
+
         if (target === 'new') {
-          setNewFarmForm((prev) => ({ ...prev, latitude: lat, longitude: lng }));
+          setNewFarmForm((prev) => ({ ...prev, latitude: latStr, longitude: lngStr }));
+          setNewGpsMeta({
+            lat: latNum,
+            lng: lngNum,
+            accuracyMeters,
+            capturedAt,
+            source: 'device_gps',
+          });
+
+          const targetFarmName =
+            newFarmForm.name.trim() || `${displayName}'s Field (${newFarmForm.lga})`;
+          emitLiveFarmGpsCapture({
+            farmerId: activeFarmer?.id,
+            farmerName: displayName,
+            farmName: targetFarmName,
+            state: newFarmForm.state,
+            lga: newFarmForm.lga,
+            lat: latNum,
+            lng: lngNum,
+            accuracyMeters,
+            coordinatesLabel: formattedLabel,
+            capturedAt,
+          });
         } else {
-          setEditLat(lat);
-          setEditLng(lng);
+          setEditLat(latStr);
+          setEditLng(lngStr);
+          setEditGpsMeta({
+            lat: latNum,
+            lng: lngNum,
+            accuracyMeters,
+            capturedAt,
+            source: 'device_gps',
+          });
+
+          if (activeFarmer && editingGpsFarm) {
+            updateFarmCoordinates(activeFarmer.id, editingGpsFarm.id, formattedLabel, {
+              lat: latNum,
+              lng: lngNum,
+              accuracyMeters,
+              capturedAt,
+              source: 'device_gps',
+            });
+            emitLiveFarmGpsCapture({
+              farmerId: activeFarmer.id,
+              farmerName: displayName,
+              farmId: editingGpsFarm.id,
+              farmCode: editingGpsFarm.farmCode,
+              farmName: editingGpsFarm.name,
+              state: editingGpsFarm.state,
+              lga: editingGpsFarm.lga,
+              lat: latNum,
+              lng: lngNum,
+              accuracyMeters,
+              coordinatesLabel: formattedLabel,
+              capturedAt,
+            });
+          }
         }
+
         setLoading(false);
-        setNote(`GPS fix captured (${lat}, ${lng}). Ready for regulator vetting.`);
+        setNote(
+          `Live GPS lock captured (${formattedLabel} · ±${accuracyMeters}m) and transmitted directly to NASRDA Geospatial Registry.`
+        );
+        setToastMessage(
+          `✓ Live GPS fix (${latStr}, ${lngStr} · ±${accuracyMeters}m) transmitted to NASRDA.`
+        );
+        setTimeout(() => setToastMessage(null), 5000);
       },
-      () => {
+      (err) => {
         setLoading(false);
-        setNote('Location permission declined or unavailable indoors. Enter Latitude & Longitude manually.');
+        if (err.code === 1) {
+          setNote(
+            'Location permission was blocked by the browser. Allow location access for this page and try again, or enter coordinates manually.'
+          );
+        } else if (err.code === 3) {
+          setNote(
+            'GPS fix timed out waiting for device hardware. Move closer to an open window/sky or retry.'
+          );
+        } else {
+          setNote(
+            'Device location hardware could not determine a position. Retry or enter Latitude & Longitude manually.'
+          );
+        }
       },
-      { enableHighAccuracy: true, timeout: 6000 }
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   };
 
@@ -572,6 +652,9 @@ export const FarmerDashboard: React.FC = () => {
       }
     }
 
+    const latNum = parseFloat(newFarmForm.latitude);
+    const lngNum = parseFloat(newFarmForm.longitude);
+    const hasValidNums = !Number.isNaN(latNum) && !Number.isNaN(lngNum);
     const coordinatesLabel = formatCoordinatePair(newFarmForm.latitude, newFarmForm.longitude);
     const created = addFarmToFarmer(activeFarmer.id, {
       name: newFarmForm.name,
@@ -583,13 +666,18 @@ export const FarmerDashboard: React.FC = () => {
       tenureType: newFarmForm.tenureType,
       irrigationType: newFarmForm.irrigationType,
       coordinatesLabel,
+      gpsLat: hasValidNums ? latNum : newGpsMeta?.lat,
+      gpsLng: hasValidNums ? lngNum : newGpsMeta?.lng,
+      gpsAccuracyMeters: newGpsMeta?.accuracyMeters,
+      gpsCapturedAt: newGpsMeta?.capturedAt || (hasValidNums ? new Date().toISOString() : undefined),
+      gpsSource: newGpsMeta?.source || (hasValidNums ? 'manual_entry' : undefined),
       submittedByFarmer: true,
     });
 
     setShowAddFarmModal(false);
     if (created) {
       setToastMessage(
-        `✓ Added "${created.name}" (${created.sizeHectares.toFixed(1)} Ha in ${created.state}) as Provisional — queued for regulator review.`
+        `✓ Added "${created.name}" (${created.sizeHectares.toFixed(1)} Ha in ${created.state}) and synced with NASRDA Geospatial Registry.`
       );
       setTimeout(() => setToastMessage(null), 5000);
     }
@@ -600,6 +688,7 @@ export const FarmerDashboard: React.FC = () => {
     setEditLat(parsed.lat);
     setEditLng(parsed.lng);
     setEditGpsNote(null);
+    setEditGpsMeta(null);
     setEditingGpsFarm(farm);
   };
 
@@ -607,12 +696,20 @@ export const FarmerDashboard: React.FC = () => {
     e.preventDefault();
     if (!activeFarmer || !editingGpsFarm) return;
     const formatted = formatCoordinatePair(editLat, editLng);
-    if (!formatted) {
+    const latNum = parseFloat(editLat);
+    const lngNum = parseFloat(editLng);
+    if (!formatted || Number.isNaN(latNum) || Number.isNaN(lngNum)) {
       setEditGpsNote('Enter valid numeric Latitude and Longitude values (e.g. 9.0765 and 7.3986).');
       return;
     }
-    updateFarmCoordinates(activeFarmer.id, editingGpsFarm.id, formatted);
-    setToastMessage(`✓ Saved GPS coordinates (${formatted}) on ${editingGpsFarm.name} for regulator verification.`);
+    updateFarmCoordinates(activeFarmer.id, editingGpsFarm.id, formatted, {
+      lat: latNum,
+      lng: lngNum,
+      accuracyMeters: editGpsMeta?.accuracyMeters,
+      capturedAt: editGpsMeta?.capturedAt || new Date().toISOString(),
+      source: editGpsMeta?.source || 'manual_entry',
+    });
+    setToastMessage(`✓ Saved GPS coordinates (${formatted}) on ${editingGpsFarm.name} and synced with NASRDA.`);
     setTimeout(() => setToastMessage(null), 4500);
     setEditingGpsFarm(null);
   };
@@ -647,7 +744,6 @@ export const FarmerDashboard: React.FC = () => {
   };
 
   const activeBadge = statusBadgeConfig[verificationStatus];
-  const showImageAvatar = Boolean(resolvedPhotoUrl && photoFailedForId !== activeFarmer?.id);
 
   return (
     <div className="space-y-6">
@@ -659,24 +755,14 @@ export const FarmerDashboard: React.FC = () => {
         <div className="p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           {/* Identity & Trust Details */}
           <div className="flex items-start gap-4 min-w-0">
-            {/* Farmer Portrait / Resilient Monogram Placeholder */}
-            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl border border-[#c1c8c2] bg-[#e7f5e8] shrink-0 overflow-hidden flex items-center justify-center">
-              {showImageAvatar && resolvedPhotoUrl ? (
-                <img
-                  src={resolvedPhotoUrl}
-                  alt={`${displayName} portrait`}
-                  referrerPolicy="no-referrer"
-                  onError={() => setPhotoFailedForId(activeFarmer?.id || 'fallback')}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full flex flex-col items-center justify-center bg-[#f0f7f3] text-[#012d1d]">
-                  <span className="font-heading font-bold text-base sm:text-lg leading-none tracking-tight">
-                    {getFarmerInitials(displayName)}
-                  </span>
-                  <span className="text-[9px] font-medium text-[#3f6653] mt-1">Photo ID</span>
-                </div>
-              )}
+            {/* User Name Initials Avatar */}
+            <div
+              aria-label={`${displayName} initials`}
+              className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl border border-[#c1c8c2] bg-[#f0f7f3] text-[#012d1d] shrink-0 overflow-hidden flex items-center justify-center"
+            >
+              <span className="font-heading font-bold text-lg sm:text-xl leading-none tracking-tight">
+                {getFarmerInitials(displayName)}
+              </span>
             </div>
 
             <div className="min-w-0 space-y-1.5">
@@ -2305,52 +2391,73 @@ export const FarmerDashboard: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="font-bold text-[#012d1d]">
-                      Physical Geo-Location Coordinates (Recommended for Regulators)
+                      Real-Time Device GPS Capture (Live NASRDA Satellite Link)
                     </div>
                     <p className="text-[11px] text-[#717973]">
-                      Provide GPS centroid coordinates to help state ADP regulators locate and verify your farm faster.
+                      Reads live phone/laptop GPS coordinates and transmits immediately to NASRDA for map verification.
                     </p>
                   </div>
                   <button
                     type="button"
                     disabled={gpsLoading}
                     onClick={() => handleCaptureBrowserGps('new')}
-                    className="h-8 px-3 rounded-lg bg-[#e7f5e8] hover:bg-[#c1ecd4] border border-[#10b981]/40 text-[#012d1d] font-bold text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="h-8 px-3 rounded-lg bg-[#012d1d] hover:bg-[#1b4332] disabled:opacity-60 text-white font-bold text-[11px] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-xs transition-colors"
                   >
-                    <span className="material-symbols-outlined text-[15px]">my_location</span>
-                    <span>{gpsLoading ? 'Locating...' : 'Capture Current GPS'}</span>
+                    <span className={`material-symbols-outlined text-[15px] ${gpsLoading ? 'animate-spin' : ''}`}>
+                      {gpsLoading ? 'sync' : 'my_location'}
+                    </span>
+                    <span>{gpsLoading ? 'Acquiring Device GPS...' : 'Capture Current GPS'}</span>
                   </button>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-[11px] font-semibold text-[#414844] mb-1">
-                      Latitude (e.g. 9.0765)
+                      Latitude (e.g. 9.076500)
                     </label>
                     <input
                       type="text"
-                      placeholder="e.g. 9.0765"
+                      placeholder="e.g. 9.076500"
                       value={newFarmForm.latitude}
-                      onChange={(e) => setNewFarmForm({ ...newFarmForm, latitude: e.target.value })}
+                      onChange={(e) => {
+                        setNewGpsMeta(null);
+                        setNewFarmForm({ ...newFarmForm, latitude: e.target.value });
+                      }}
                       className="w-full h-9 px-3 rounded-lg border border-[#c1c8c2] bg-white font-mono tabular-nums text-[#012d1d]"
                     />
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-[#414844] mb-1">
-                      Longitude (e.g. 7.3986)
+                      Longitude (e.g. 7.398600)
                     </label>
                     <input
                       type="text"
-                      placeholder="e.g. 7.3986"
+                      placeholder="e.g. 7.398600"
                       value={newFarmForm.longitude}
-                      onChange={(e) => setNewFarmForm({ ...newFarmForm, longitude: e.target.value })}
+                      onChange={(e) => {
+                        setNewGpsMeta(null);
+                        setNewFarmForm({ ...newFarmForm, longitude: e.target.value });
+                      }}
                       className="w-full h-9 px-3 rounded-lg border border-[#c1c8c2] bg-white font-mono tabular-nums text-[#012d1d]"
                     />
                   </div>
                 </div>
 
                 {gpsStatusMessage && (
-                  <p className="text-[11px] font-medium text-[#1b4332]">{gpsStatusMessage}</p>
+                  <div
+                    className={`p-2 rounded-lg border text-[11px] font-medium flex flex-wrap items-center justify-between gap-2 ${
+                      newGpsMeta
+                        ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+                        : 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+                    }`}
+                  >
+                    <span>{gpsStatusMessage}</span>
+                    {newGpsMeta && (
+                      <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-white border border-[#A7F3D0] text-[#059669] tabular-nums">
+                        ±{newGpsMeta.accuracyMeters}m · NASRDA SYNCED
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
 

@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { ROLE_LABELS } from '../common/RoleSwitcher';
 import { UserRole } from '../../types';
+import { getAgencyFromRole } from '../../views/dashboards/agrow/telemetryData';
 
 interface SidebarNavProps {
   onCloseMobile?: () => void;
@@ -16,26 +17,34 @@ function getInitials(name: string): string {
 }
 
 export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
-  const { activeView, setActiveView, orders, listings } = useApp();
+  const {
+    activeView,
+    setActiveView,
+    orders,
+    listings,
+    telemetryEvents,
+    registryFarmers,
+    farmerDeliveryPasses,
+    loans,
+    revokedConsentTokens,
+  } = useApp();
   const { user, role } = useAuth();
 
   const [isHovered, setIsHovered] = useState(false);
   const [isPinned, setIsPinned] = useState(false);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-  const [avatarFailed, setAvatarFailed] = useState(false);
 
   const isSuperAdmin = role === 'super_admin';
   const isGovAdmin = role === 'gov_admin';
   const isInstAdmin = role === 'institutional_admin';
   const isSecretariat = role === 'fmafs_secretariat';
-  const isRegulator = role === 'statutory_regulator';
   const isStateAdp = role === 'state_adp';
+  const isAgencySubRole = role.startsWith('regulator_') || role === 'statutory_regulator';
   const isAdmin =
     isSuperAdmin ||
     isGovAdmin ||
     isInstAdmin ||
     isSecretariat ||
-    isRegulator ||
     isStateAdp;
 
   const roleInfo = ROLE_LABELS[role] || {
@@ -49,6 +58,12 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
   ).length;
 
   const myListingsCount = listings.filter((l) => l.sellerId === user.id).length;
+  const activeAgencyId = getAgencyFromRole(role);
+  const agencyEventCount = activeAgencyId
+    ? telemetryEvents.filter((e) => e.targetAgency === activeAgencyId).length
+    : 0;
+  const totalParcelsCount = registryFarmers.reduce((sum, f) => sum + f.farms.length, 0);
+  const revokedCount = Object.values(revokedConsentTokens).filter(Boolean).length;
 
   const getNavItemsForRole = (currentRole: UserRole) => {
     switch (currentRole) {
@@ -57,7 +72,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
           { id: 'dashboard', label: 'Farmer Overview', icon: 'dashboard', badge: 'Home' },
           { id: 'farm_records', label: 'Plots & Crop Cycles', icon: 'agriculture' },
           { id: 'cold_chain', label: 'Cold-Chain Hub', icon: 'ac_unit', badge: 'Cold' },
-          { id: 'marketplace', label: 'Sell Harvest', icon: 'storefront', badge: `${listings.length}` },
+          { id: 'marketplace', label: 'Market & Services', icon: 'storefront', badge: `${listings.length}` },
           { id: 'orders', label: 'Deliveries & Waybills', icon: 'local_shipping', badge: myOrdersCount > 0 ? `${myOrdersCount}` : undefined },
           { id: 'wallet', label: 'Wallet & Payouts', icon: 'account_balance_wallet' },
           { id: 'credit', label: 'Subsidies & Loans', icon: 'payments' },
@@ -68,7 +83,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
         return [
           { id: 'dashboard', label: 'Co-op Overview', icon: 'dashboard' },
           { id: 'cold_chain', label: 'Cold-Chain Hub', icon: 'ac_unit', badge: 'Pods' },
-          { id: 'marketplace', label: 'Group Sales', icon: 'storefront', badge: `${listings.length}` },
+          { id: 'marketplace', label: 'Market & Bulk Inputs', icon: 'storefront', badge: `${listings.length}` },
           { id: 'wallet', label: 'Co-op Treasury', icon: 'account_balance_wallet' },
           { id: 'credit', label: 'Group Financing', icon: 'payments' },
           { id: 'orders', label: 'Bulk Orders', icon: 'local_shipping', badge: myOrdersCount > 0 ? `${myOrdersCount}` : undefined },
@@ -78,7 +93,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
       case 'buyer':
         return [
           { id: 'dashboard', label: 'Procurement Hub', icon: 'dashboard' },
-          { id: 'marketplace', label: 'Sourcing & Crops', icon: 'storefront', badge: `${listings.length}` },
+          { id: 'marketplace', label: 'Sourcing & RFQs', icon: 'storefront', badge: `${listings.length}` },
           { id: 'wallet', label: 'Escrow & Payments', icon: 'account_balance_wallet' },
           { id: 'orders', label: 'Supply Tracking', icon: 'local_shipping', badge: myOrdersCount > 0 ? `${myOrdersCount}` : undefined },
           { id: 'profile', label: 'Corporate Profile', icon: 'business' },
@@ -86,7 +101,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
       case 'supplier':
         return [
           { id: 'dashboard', label: 'Supplier Hub', icon: 'dashboard' },
-          { id: 'marketplace', label: 'Input Store', icon: 'storefront', badge: `${myListingsCount}` },
+          { id: 'marketplace', label: 'Input Store & Services', icon: 'storefront', badge: `${myListingsCount}` },
           { id: 'wallet', label: 'Earnings & Wallet', icon: 'account_balance_wallet' },
           { id: 'orders', label: 'Fulfillment Orders', icon: 'local_shipping', badge: myOrdersCount > 0 ? `${myOrdersCount}` : undefined },
           { id: 'profile', label: 'Supplier Profile', icon: 'store' },
@@ -94,29 +109,82 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
       case 'transporter':
         return [
           { id: 'dashboard', label: 'Fleet Overview', icon: 'dashboard' },
+          { id: 'marketplace', label: 'Loads & Fleet Market', icon: 'storefront', badge: `${listings.length}` },
           { id: 'cold_chain', label: 'Cold-Chain Hub', icon: 'ac_unit', badge: 'Reefer' },
           { id: 'orders', label: 'Available Loads', icon: 'local_shipping', badge: myOrdersCount > 0 ? `${myOrdersCount}` : undefined },
           { id: 'wallet', label: 'Earnings & Wallet', icon: 'account_balance_wallet' },
           { id: 'profile', label: 'Fleet Profile', icon: 'local_shipping' },
         ];
+      case 'regulator_nimc':
+        return [
+          { id: 'dashboard', label: 'NIMC Identity Desk', icon: 'fingerprint', badge: `${agencyEventCount} ev` },
+          { id: 'agency_registry', label: 'Farmer NIN Ledger', icon: 'badge', badge: `${registryFarmers.length} Reg` },
+          { id: 'profile', label: 'NIMC Officer Profile', icon: 'shield_person' },
+        ];
+      case 'regulator_nitda':
+        return [
+          { id: 'dashboard', label: 'NITDA APIs & Bridge', icon: 'hub', badge: `${agencyEventCount} ev` },
+          { id: 'agency_interop', label: '9 Standards Registry', icon: 'rule', badge: '9 Std' },
+          { id: 'marketplace', label: 'NBS Market Watch', icon: 'policy', badge: `${listings.length}` },
+          { id: 'profile', label: 'NITDA Officer Profile', icon: 'shield_person' },
+        ];
+      case 'regulator_ndpc':
+        return [
+          { id: 'dashboard', label: 'NDPC Privacy Engine', icon: 'verified_user', badge: `${agencyEventCount} ev` },
+          { id: 'agency_audit', label: 'NDPA Audit Trail', icon: 'receipt_long', badge: revokedCount > 0 ? `${revokedCount} Rev` : 'Audit' },
+          { id: 'profile', label: 'NDPC Officer Profile', icon: 'shield_person' },
+        ];
+      case 'regulator_nimet':
+        return [
+          { id: 'dashboard', label: 'NiMet Weather Radar', icon: 'cloud', badge: `${agencyEventCount} ev` },
+          { id: 'advisory', label: 'Farmer Weather Feed', icon: 'partly_cloudy_day' },
+          { id: 'profile', label: 'NiMet Officer Profile', icon: 'shield_person' },
+        ];
+      case 'regulator_nihsa':
+        return [
+          { id: 'dashboard', label: 'NIHSA Basin Monitor', icon: 'water', badge: `${agencyEventCount} ev` },
+          { id: 'advisory', label: 'Flood & Route Alerts', icon: 'flood', badge: `${farmerDeliveryPasses.length} Pass` },
+          { id: 'profile', label: 'NIHSA Officer Profile', icon: 'shield_person' },
+        ];
+      case 'regulator_nasrda':
+        return [
+          { id: 'dashboard', label: 'NASRDA Geospatial Lab', icon: 'satellite_alt', badge: `${agencyEventCount} ev` },
+          { id: 'agency_registry', label: 'Mapped Farm Polygons', icon: 'map', badge: `${totalParcelsCount}` },
+          { id: 'profile', label: 'NASRDA Officer Profile', icon: 'shield_person' },
+        ];
+      case 'regulator_arcn':
+        return [
+          { id: 'dashboard', label: 'ARCN / IITA Agronomy', icon: 'biotech', badge: `${agencyEventCount} ev` },
+          { id: 'advisory', label: 'Crop & Pest Bulletins', icon: 'eco' },
+          { id: 'profile', label: 'ARCN Officer Profile', icon: 'shield_person' },
+        ];
+      case 'regulator_boa':
+        return [
+          { id: 'dashboard', label: 'BOA / NADF Credit Hub', icon: 'account_balance', badge: `${agencyEventCount} ev` },
+          { id: 'wallet', label: 'Escrow & eWR Ledger', icon: 'account_balance_wallet', badge: `${loans.length} Loans` },
+          { id: 'marketplace', label: 'Off-Take Price Watch', icon: 'policy', badge: `${listings.length}` },
+          { id: 'profile', label: 'BOA Officer Profile', icon: 'shield_person' },
+        ];
+      case 'statutory_regulator':
+        return [
+          { id: 'dashboard', label: 'Agency Console', icon: 'policy', badge: 'Scoped' },
+          { id: 'profile', label: 'Agency Profile', icon: 'shield_person' },
+        ];
       case 'institutional_admin':
       case 'super_admin':
       case 'gov_admin':
       case 'fmafs_secretariat':
-      case 'statutory_regulator':
       case 'state_adp':
         return [
           {
             id: 'admin',
             label: isSecretariat
               ? 'JTWC Secretariat'
-              : isRegulator
-              ? 'Regulators Panel'
               : isStateAdp
               ? 'State ADP Hub'
               : 'Command Center',
             icon: 'admin_panel_settings',
-            badge: isRegulator ? '8 Agencies' : 'AGROW 2.2',
+            badge: 'AGROW 2.2',
           },
           { id: 'dashboard', label: 'Agro-Chain Analytics', icon: 'analytics', badge: '36 States' },
           { id: 'marketplace', label: 'Market Oversight', icon: 'policy', badge: `${listings.length}` },
@@ -146,8 +214,6 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
     setActiveView(id);
     if (onCloseMobile) onCloseMobile();
   };
-
-  const showPhoto = Boolean(user.photoUrl && !avatarFailed);
 
   return (
     <aside
@@ -181,19 +247,9 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
           className="flex items-center gap-3 min-w-0 text-left group cursor-pointer"
         >
           <div className="w-11 h-11 rounded-xl border border-[#c1c8c2] bg-[#f0f7f3] text-[#012d1d] shrink-0 overflow-hidden flex items-center justify-center transition-transform duration-200 ease-out group-hover:scale-105">
-            {showPhoto && user.photoUrl ? (
-              <img
-                src={user.photoUrl}
-                alt={user.name}
-                referrerPolicy="no-referrer"
-                onError={() => setAvatarFailed(true)}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <span className="font-heading font-bold text-sm tracking-tight">
-                {getInitials(user.name)}
-              </span>
-            )}
+            <span className="font-heading font-bold text-sm tracking-tight">
+              {getInitials(user?.name || '')}
+            </span>
           </div>
 
           <div
@@ -316,7 +372,39 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ onCloseMobile }) => {
 
       {/* Clean Footer Primary Action */}
       <div className="pt-3 mt-2 border-t border-[#e2e2e2] space-y-2">
-        {isAdmin ? (
+        {isAgencySubRole ? (
+          <button
+            type="button"
+            title={!isExpanded ? roleInfo.title : undefined}
+            onClick={() =>
+              handleSelect(
+                activeView === 'dashboard'
+                  ? role === 'regulator_nimc' || role === 'regulator_nasrda'
+                    ? 'agency_registry'
+                    : role === 'regulator_nitda'
+                    ? 'agency_interop'
+                    : role === 'regulator_ndpc'
+                    ? 'agency_audit'
+                    : role === 'regulator_nimet' || role === 'regulator_nihsa' || role === 'regulator_arcn'
+                    ? 'advisory'
+                    : role === 'regulator_boa'
+                    ? 'wallet'
+                    : 'dashboard'
+                  : 'dashboard'
+              )
+            }
+            className={`w-full h-10 bg-[#012d1d] hover:bg-[#1b4332] text-white font-heading font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-[background-color,transform] duration-200 ease-out hover:scale-[1.02] active:scale-[0.98] cursor-pointer ${
+              isExpanded ? 'px-3' : 'px-0'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[18px] shrink-0">{roleInfo.icon}</span>
+            {isExpanded && (
+              <span className="whitespace-nowrap">
+                {activeView === 'dashboard' ? 'Open Sub-Ledger' : 'Agency Overview'}
+              </span>
+            )}
+          </button>
+        ) : isAdmin ? (
           <button
             type="button"
             title={!isExpanded ? 'Command Center' : undefined}

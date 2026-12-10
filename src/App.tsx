@@ -1,7 +1,7 @@
 import React from 'react';
 import { useAuth } from './context/AuthContext';
 import { useApp } from './context/AppContext';
-import { UserRole } from './types';
+import { NonGovParticipantRole, UserRole } from './types';
 
 // Layout
 import { Header } from './components/layout/Header';
@@ -11,6 +11,7 @@ import { SidebarNav } from './components/layout/SidebarNav';
 // Auth & Onboarding Flow
 import { SplashScreen } from './views/auth/SplashScreen';
 import { RoleSelection } from './views/auth/RoleSelection';
+import { ParticipantRegistration } from './views/auth/ParticipantRegistration';
 import { IdentityVerification } from './views/auth/IdentityVerification';
 
 // Dashboards
@@ -20,6 +21,8 @@ import { BuyerDashboard } from './views/dashboards/BuyerDashboard';
 import { SupplierDashboard } from './views/dashboards/SupplierDashboard';
 import { TransporterDashboard } from './views/dashboards/TransporterDashboard';
 import { AdminPortal } from './views/dashboards/AdminPortal';
+import { AgencyRegulatorDashboard } from './views/dashboards/agrow/AgencyRegulatorDashboard';
+import { getAgencyFromRole } from './views/dashboards/agrow/telemetryData';
 
 // Core Application Views
 import { MarketplaceView } from './views/marketplace/MarketplaceView';
@@ -46,7 +49,40 @@ import { ColdChainView } from './views/coldchain/ColdChainView';
 
 export const App: React.FC = () => {
   const { user, isAuthLoading, loginRole } = useAuth();
-  const { activeView, setActiveView } = useApp();
+  const { activeView, setActiveView, setActiveDemoFarmerId } = useApp();
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = React.useState(false);
+  const [registrationRole, setRegistrationRole] = React.useState<NonGovParticipantRole>('farmer');
+
+  const handleInstantDemoLogin = (role: UserRole) => {
+    if (role === 'farmer') {
+      setActiveDemoFarmerId('frm_000');
+    }
+    loginRole(role);
+    setActiveView('dashboard');
+  };
+
+  React.useEffect(() => {
+    const handleQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+  }, []);
+
+  const gmpQuotaBanner = gmpQuotaExceeded ? (
+    <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+      <span>
+        Google Maps Platform quota reached. If you are the app owner, visit{' '}
+        <a
+          href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline font-semibold text-amber-950 hover:text-amber-800"
+        >
+          maps developer site
+        </a>{' '}
+        for instructions to update your account.
+      </span>
+    </div>
+  ) : null;
 
   // Synchronize URL hash for direct links (e.g. #roles or #intro)
   React.useEffect(() => {
@@ -77,14 +113,25 @@ export const App: React.FC = () => {
     );
   }
 
-  // 2. Unauthenticated Onboarding State (Direct Role Entry - No Registration forms)
+  // 2. Unauthenticated Onboarding State (Role Selection + Non-Gov Registration)
   if (!user) {
+    if (activeView === 'register_participant') {
+      return (
+        <ParticipantRegistration
+          initialRole={registrationRole}
+          onComplete={() => setActiveView('dashboard')}
+          onBack={() => setActiveView('role_selection')}
+          onSwitchToDemo={handleInstantDemoLogin}
+        />
+      );
+    }
     if (activeView === 'role_selection') {
       return (
         <RoleSelection
-          onSelectRole={(role) => {
-            loginRole(role);
-            setActiveView('dashboard');
+          onSelectRole={handleInstantDemoLogin}
+          onRegisterParticipant={(participantRole) => {
+            setRegistrationRole(participantRole);
+            setActiveView('register_participant');
           }}
           onBack={() => setActiveView('splash')}
         />
@@ -93,21 +140,34 @@ export const App: React.FC = () => {
     return (
       <SplashScreen
         onGetStarted={() => setActiveView('role_selection')}
-        onLogin={(selectedRole) => {
-          loginRole(selectedRole || 'farmer');
-          setActiveView('dashboard');
-        }}
+        onLogin={(selectedRole) => handleInstantDemoLogin(selectedRole || 'farmer')}
       />
     );
   }
 
-  // Handle verify_identity when user is authenticated (if accessed via KYC flow)
+  // Handle verify_identity or register_participant full-screen views when authenticated
   if (activeView === 'verify_identity') {
     return <IdentityVerification onComplete={() => setActiveView('dashboard')} onSkip={() => setActiveView('dashboard')} />;
   }
 
+  if (activeView === 'register_participant') {
+    return (
+      <ParticipantRegistration
+        initialRole={registrationRole}
+        onComplete={() => setActiveView('dashboard')}
+        onBack={() => setActiveView('role_selection')}
+        onSwitchToDemo={handleInstantDemoLogin}
+      />
+    );
+  }
+
   // 3. Render Dashboard based on User Role if 'dashboard' is activeView
   const renderDashboard = () => {
+    const agencyId = getAgencyFromRole(user.role);
+    if (agencyId) {
+      return <AgencyRegulatorDashboard agencyId={agencyId} activeSection="dashboard" />;
+    }
+
     switch (user.role) {
       case 'farmer':
         return <FarmerDashboard />;
@@ -119,11 +179,12 @@ export const App: React.FC = () => {
         return <SupplierDashboard />;
       case 'transporter':
         return <TransporterDashboard />;
+      case 'statutory_regulator':
+        return <AgencyRegulatorDashboard agencyId="nimc" activeSection="dashboard" />;
       case 'institutional_admin':
       case 'gov_admin':
       case 'super_admin':
       case 'fmafs_secretariat':
-      case 'statutory_regulator':
       case 'state_adp':
         return <AdminPortal />;
       default:
@@ -140,18 +201,20 @@ export const App: React.FC = () => {
             onGetStarted={() => setActiveView('role_selection')}
             onLogin={(selectedRole) => {
               if (selectedRole) {
-                loginRole(selectedRole);
+                handleInstantDemoLogin(selectedRole);
+              } else {
+                setActiveView('dashboard');
               }
-              setActiveView('dashboard');
             }}
           />
         );
       case 'role_selection':
         return (
           <RoleSelection
-            onSelectRole={(role) => {
-              loginRole(role);
-              setActiveView('dashboard');
+            onSelectRole={handleInstantDemoLogin}
+            onRegisterParticipant={(participantRole) => {
+              setRegistrationRole(participantRole);
+              setActiveView('register_participant');
             }}
             onBack={() => setActiveView('dashboard')}
           />
@@ -200,8 +263,27 @@ export const App: React.FC = () => {
         ) : (
           renderDashboard()
         );
-      case 'admin':
-        return <AdminPortal />;
+      case 'agency_registry':
+      case 'agency_audit':
+      case 'agency_interop': {
+        const agencyId = getAgencyFromRole(user.role);
+        return agencyId ? (
+          <AgencyRegulatorDashboard agencyId={agencyId} activeSection={activeView} />
+        ) : (
+          renderDashboard()
+        );
+      }
+      case 'admin': {
+        const agencyId = getAgencyFromRole(user.role);
+        if (agencyId) {
+          return <AgencyRegulatorDashboard agencyId={agencyId} activeSection="dashboard" />;
+        }
+        return user.role === 'statutory_regulator' ? (
+          <AgencyRegulatorDashboard agencyId="nimc" activeSection="dashboard" />
+        ) : (
+          <AdminPortal />
+        );
+      }
       default:
         return renderDashboard();
     }
@@ -209,6 +291,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#f3f3f3] text-[#1a1c1c] flex flex-col font-body selection:bg-[#c1ecd4] selection:text-[#002114]">
+      {gmpQuotaBanner}
       {/* Top Navigation Header */}
       <Header />
 

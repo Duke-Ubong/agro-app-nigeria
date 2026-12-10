@@ -95,7 +95,19 @@ export const BuyerDashboard: React.FC = () => {
                 className="p-3 rounded-lg bg-[#f9f9f9] border border-[#e2e2e2] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2"
               >
                 <div className="flex items-center gap-3">
-                  <img src={ord.imageUrl} alt={ord.cropTitle} className="w-12 h-12 rounded-lg object-cover" />
+                  {ord.imageUrl ? (
+                    <img src={ord.imageUrl} alt={ord.cropTitle} className="w-12 h-12 rounded-lg object-cover" />
+                  ) : (
+                    <div className="w-12 h-12 rounded-lg bg-[#e7f5e8] border border-[#c1c8c2] text-[#012d1d] flex items-center justify-center shrink-0">
+                      <span className="material-symbols-outlined text-[20px]">
+                        {ord.orderKind === 'freight_booking'
+                          ? 'local_shipping'
+                          : ord.orderKind === 'service_booking'
+                          ? 'agriculture'
+                          : 'storefront'}
+                      </span>
+                    </div>
+                  )}
                   <div>
                     <div className="font-bold text-xs text-[#1a1c1c]">{ord.cropTitle}</div>
                     <div className="text-[11px] text-[#414844]">

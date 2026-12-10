@@ -52,15 +52,60 @@ export const BottomNav: React.FC = () => {
       case 'transporter':
         return [
           { id: 'dashboard', label: 'Home', icon: 'home' },
+          { id: 'marketplace', label: 'Market', icon: 'storefront' },
           { id: 'orders', label: 'Loads', icon: 'local_shipping', badge: pendingOrdersCount > 0 },
           { id: 'wallet', label: 'Wallet', icon: 'account_balance_wallet' },
           { id: 'profile', label: 'Profile', icon: 'local_shipping' },
+        ];
+      case 'regulator_nimc':
+        return [
+          { id: 'dashboard', label: 'NIMC Desk', icon: 'fingerprint' },
+          { id: 'agency_registry', label: 'NIN Ledger', icon: 'badge' },
+          { id: 'profile', label: 'Profile', icon: 'shield_person' },
+        ];
+      case 'regulator_nitda':
+        return [
+          { id: 'dashboard', label: 'NITDA APIs', icon: 'hub' },
+          { id: 'agency_interop', label: 'Standards', icon: 'rule' },
+          { id: 'marketplace', label: 'Market', icon: 'policy' },
+          { id: 'profile', label: 'Profile', icon: 'shield_person' },
+        ];
+      case 'regulator_ndpc':
+        return [
+          { id: 'dashboard', label: 'Privacy', icon: 'verified_user' },
+          { id: 'agency_audit', label: 'NDPA Audit', icon: 'receipt_long' },
+          { id: 'profile', label: 'Profile', icon: 'shield_person' },
+        ];
+      case 'regulator_nimet':
+      case 'regulator_nihsa':
+      case 'regulator_arcn':
+        return [
+          { id: 'dashboard', label: 'Agency Desk', icon: role === 'regulator_nimet' ? 'cloud' : role === 'regulator_nihsa' ? 'water' : 'biotech' },
+          { id: 'advisory', label: 'Alerts', icon: 'campaign' },
+          { id: 'profile', label: 'Profile', icon: 'shield_person' },
+        ];
+      case 'regulator_nasrda':
+        return [
+          { id: 'dashboard', label: 'Geospatial', icon: 'satellite_alt' },
+          { id: 'agency_registry', label: 'Polygons', icon: 'map' },
+          { id: 'profile', label: 'Profile', icon: 'shield_person' },
+        ];
+      case 'regulator_boa':
+        return [
+          { id: 'dashboard', label: 'BOA Credit', icon: 'account_balance' },
+          { id: 'wallet', label: 'Escrow', icon: 'account_balance_wallet' },
+          { id: 'marketplace', label: 'Trades', icon: 'policy' },
+          { id: 'profile', label: 'Profile', icon: 'shield_person' },
+        ];
+      case 'statutory_regulator':
+        return [
+          { id: 'dashboard', label: 'Agency', icon: 'policy' },
+          { id: 'profile', label: 'Profile', icon: 'shield_person' },
         ];
       case 'institutional_admin':
       case 'super_admin':
       case 'gov_admin':
       case 'fmafs_secretariat':
-      case 'statutory_regulator':
       case 'state_adp':
         return [
           { id: 'admin', label: 'Portal', icon: 'admin_panel_settings', activeColor: 'bg-[#ba1a1a]' },

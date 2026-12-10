@@ -9,7 +9,22 @@ export type UserRole =
   | 'super_admin'
   | 'fmafs_secretariat'
   | 'statutory_regulator'
-  | 'state_adp';
+  | 'state_adp'
+  | 'regulator_nimc'
+  | 'regulator_nitda'
+  | 'regulator_ndpc'
+  | 'regulator_nimet'
+  | 'regulator_nihsa'
+  | 'regulator_nasrda'
+  | 'regulator_arcn'
+  | 'regulator_boa';
+
+export type NonGovParticipantRole =
+  | 'farmer'
+  | 'cooperative'
+  | 'buyer'
+  | 'supplier'
+  | 'transporter';
 
 export type StatutoryAgencyId =
   | 'nimc'
@@ -138,13 +153,73 @@ export interface User {
   businessType?: string;
   department?: string;
   employeeId?: string;
+  gender?: 'Female' | 'Male';
+  ndpaConsentToken?: string;
+  ndpaConsentGrantedAt?: string;
+  ninVerifiedViaOtp?: boolean;
+  accreditationNumber?: string;
+  gpsCoordinatesLabel?: string;
+  onboardingTier?: 'provisional' | 'verified';
+}
+
+export interface ParticipantRegistrationPayload {
+  role: NonGovParticipantRole;
+  fullName: string;
+  organizationName?: string;
+  phone: string;
+  email?: string;
+  nin: string;
+  gender?: 'Female' | 'Male';
+  state: string;
+  lga: string;
+  communityOrAddress?: string;
+  ndpaConsentGranted: boolean;
+  ninOtpVerified: boolean;
+  cropTypes?: string[];
+  farmSizeHectares?: number;
+  farmName?: string;
+  tenureType?: Farm['tenureType'];
+  irrigationType?: Farm['irrigationType'];
+  gpsCoordinatesLabel?: string;
+  gpsLat?: number;
+  gpsLng?: number;
+  gpsAccuracyMeters?: number;
+  gpsCapturedAt?: string;
+  memberCount?: number;
+  businessType?: string;
+  accreditationNumber?: string;
+  vehicleType?: string;
+  licensePlate?: string;
+  isRefrigerated?: boolean;
+  corridor?: string;
+}
+
+export type ListingType = 'produce' | 'inputs' | 'service' | 'rfq' | 'freight_slot';
+
+export type PriceIntegrityStatus = 'within_band' | 'watchlist' | 'flagged' | 'cleared' | 'suspended';
+
+export interface NbsPriceBenchmark {
+  id: string;
+  commodityOrService: string;
+  category: 'Grains' | 'Tubers' | 'Vegetables' | 'Inputs' | 'Agro Services' | 'Freight & Cold-Chain';
+  unit: string;
+  nbsBenchmarkNaira: number;
+  minFairNaira: number;
+  maxFairNaira: number;
+  changePercent30d: number;
+  trend: 'up' | 'down' | 'stable';
+  referenceMarket: string;
+  sourceAgency: string;
+  lastSyncedAt: string;
 }
 
 export interface Listing {
   id: string;
   title: string;
   cropType: string;
-  category: 'Grains' | 'Tubers' | 'Vegetables' | 'Fruits' | 'Inputs' | 'Processed';
+  category: 'Grains' | 'Tubers' | 'Vegetables' | 'Fruits' | 'Inputs' | 'Processed' | 'Services' | 'Logistics';
+  listingType?: ListingType;
+  targetRoles?: NonGovParticipantRole[];
   price: number;
   unit: string;
   quantity: number;
@@ -161,6 +236,13 @@ export interface Listing {
   description: string;
   moistureContent?: string;
   grade?: string;
+  serviceSpecs?: string;
+  corridor?: string;
+  nbsBenchmarkId?: string;
+  nbsReferenceNaira?: number;
+  nbsDeviationPercent?: number;
+  priceIntegrityStatus?: PriceIntegrityStatus;
+  regulatorNote?: string;
   createdAt: string;
 }
 
@@ -169,6 +251,7 @@ export interface Order {
   listingId: string;
   cropTitle: string;
   imageUrl: string;
+  orderKind?: 'purchase' | 'service_booking' | 'rfq_commitment' | 'freight_booking';
   buyerId: string;
   buyerName: string;
   sellerId: string;
@@ -634,6 +717,11 @@ export interface Farm {
   irrigationType: 'Rain-fed' | 'Drip Irrigation' | 'Fadama Floodplain' | 'Solar Borehole';
   soilProfile?: string;
   coordinatesLabel?: string;
+  gpsLat?: number;
+  gpsLng?: number;
+  gpsAccuracyMeters?: number;
+  gpsCapturedAt?: string;
+  gpsSource?: 'device_gps' | 'manual_entry';
   verificationStatus: VerificationStatus;
   lastVerifiedDate: string | null;
   plots?: Plot[];
